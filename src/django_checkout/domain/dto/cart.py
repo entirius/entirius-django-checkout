@@ -9,9 +9,10 @@ from typing import ClassVar, Literal
 
 import marshmallow.fields
 import marshmallow.validate
-from marshmallow import Schema, pre_load
+from marshmallow import Schema, ValidationError, pre_load, validates_schema
 from marshmallow_dataclass import add_schema, dataclass
 
+from django_checkout import settings as checkout_settings
 from django_checkout.domain.dto.address import AddressData
 from django_checkout.domain.dto.discount import DiscountData, ValidatedDiscountData
 from django_checkout.domain.dto.item import ItemData, ValidatedItemData
@@ -38,6 +39,12 @@ def _first_payment_method(payment_methods):
     if payment_methods:
         return payment_methods[0]
     return None
+
+
+def discount_codes(cart: "CartData | None") -> list[str]:
+    """The codes a cart body carries; an entry that only clears the codes carries none."""
+    discounts = (cart.discounts if cart else None) or []
+    return [discount.code for discount in discounts if discount.code]
 
 
 @add_schema
@@ -125,6 +132,12 @@ class CartRequest:
     def _normalize_payment_method(self, data, **kwargs):
         return _wrap_legacy_payment_method_dict(data)
 
+    @validates_schema
+    def _bounded_discount_codes(self, data, **kwargs) -> None:
+        limit = checkout_settings.MAX_DISCOUNT_CODES_PER_REQUEST
+        if len(discount_codes(data.get("cart"))) > limit:
+            raise ValidationError(f"At most {limit} discount codes per request.", field_name="cart")
+
     @property
     def primary_payment_method(self):
         return _first_payment_method(self.payment_method)
@@ -190,6 +203,12 @@ class CheckoutData:
     @pre_load
     def _normalize_payment_method(self, data, **kwargs):
         return _wrap_legacy_payment_method_dict(data)
+
+    @validates_schema
+    def _bounded_discount_codes(self, data, **kwargs) -> None:
+        limit = checkout_settings.MAX_DISCOUNT_CODES_PER_REQUEST
+        if len(discount_codes(data.get("cart"))) > limit:
+            raise ValidationError(f"At most {limit} discount codes per request.", field_name="cart")
 
     @property
     def primary_payment_method(self):

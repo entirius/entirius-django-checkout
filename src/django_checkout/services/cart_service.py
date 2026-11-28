@@ -17,6 +17,7 @@ import logging
 from decimal import Decimal
 from functools import reduce
 
+from django.db.models import Q, QuerySet
 from marshmallow import EXCLUDE
 
 from django_checkout.domain.cart import process_cart
@@ -80,9 +81,25 @@ def create_cart(
     return record, messages
 
 
-def get_cart(channel: Channel, cart_id: str) -> Cart:
-    """Load cart by cart_id and channel. Raises Cart.DoesNotExist if not found."""
-    return Cart.objects.get(cart_id=cart_id, channel=channel, cart_status=CartStatus.NEW)
+def _owned_carts(channel: Channel, cart_id: str, customer) -> QuerySet[Cart]:
+    """The owner rule of every v2 cart route: nobody reaches another customer's cart.
+
+    A customer reaches their own carts and guest carts; a caller without a customer only guest carts.
+    """
+    carts = Cart.objects.filter(cart_id=cart_id, channel=channel)
+    if customer is None:
+        return carts.filter(customer__isnull=True)
+    return carts.filter(Q(customer=customer) | Q(customer__isnull=True))
+
+
+def find_cart(channel: Channel, cart_id: str, customer) -> Cart:
+    """The caller's cart in any status (reads). Raises Cart.DoesNotExist when the caller may not use it."""
+    return _owned_carts(channel, cart_id, customer).get()
+
+
+def get_cart(channel: Channel, cart_id: str, customer) -> Cart:
+    """The caller's open cart (writes). Raises Cart.DoesNotExist when absent, closed or not the caller's."""
+    return _owned_carts(channel, cart_id, customer).get(cart_status=CartStatus.NEW)
 
 
 def get_latest_cart(channel: Channel, customer) -> Cart | None:
@@ -95,6 +112,19 @@ def get_latest_cart(channel: Channel, customer) -> Cart | None:
         .order_by("-created")
         .first()
     )
+
+
+def new_discount_codes(codes: list[str], cart: Cart | None) -> list[str]:
+    """The codes a request brings that the cart does not hold from its last processing (all of them for no cart).
+
+    The stored body keeps only the codes that applied (rejected ones are dropped), so a rejected code sent again
+    is new again. Codes compare exactly, as the discount validator matches them.
+    """
+    if cart is None:
+        return codes
+    stored = ((cart.cart_body or {}).get("cart") or {}).get("discounts") or []
+    held = {entry.get("code") for entry in stored if isinstance(entry, dict)}
+    return [code for code in codes if code not in held]
 
 
 def _build_address_from_dict(raw: dict | None, is_billing: bool = False):
@@ -324,7 +354,7 @@ def patch_items(
     geo_country: str | None = None,
 ) -> tuple[Cart, list]:
     """Update cart items. Other sections preserved from existing data."""
-    record = get_cart(channel, cart_id)
+    record = get_cart(channel, cart_id, customer)
     checkout_data = _load_checkout_data(record)
 
     cart_data = CartData.factory()
@@ -355,7 +385,7 @@ def patch_addresses(
     geo_country: str | None = None,
 ) -> tuple[Cart, list]:
     """Set billing and/or shipping address. May cascade: reset shipping/payment if country changes."""
-    record = get_cart(channel, cart_id)
+    record = get_cart(channel, cart_id, customer)
     checkout_data = _load_checkout_data(record)
 
     addresses = AddressData(
@@ -377,7 +407,7 @@ def patch_discounts(
     geo_country: str | None = None,
 ) -> tuple[Cart, list]:
     """Apply or remove discount codes. Automatic rules are always re-discovered."""
-    record = get_cart(channel, cart_id)
+    record = get_cart(channel, cart_id, customer)
     checkout_data = _load_checkout_data(record)
 
     discounts = []
@@ -409,7 +439,7 @@ def patch_shipping(
     geo_country: str | None = None,
 ) -> tuple[Cart, list]:
     """Select shipping method."""
-    record = get_cart(channel, cart_id)
+    record = get_cart(channel, cart_id, customer)
     checkout_data = _load_checkout_data(record)
 
     shipping = ShippingData(code=code, name=None, country_code=None, delivery_point=delivery_point)
@@ -431,7 +461,7 @@ def patch_payment(
     geo_country: str | None = None,
 ) -> tuple[Cart, list]:
     """Select payment method."""
-    record = get_cart(channel, cart_id)
+    record = get_cart(channel, cart_id, customer)
     checkout_data = _load_checkout_data(record)
 
     payment = PaymentData(
@@ -450,9 +480,9 @@ def patch_payment(
     return _process_and_save(channel, body, record, checkout_data, customer, geo_country)
 
 
-def close_cart(channel: Channel, cart_id: str) -> Cart:
+def close_cart(channel: Channel, cart_id: str, customer) -> Cart:
     """Close cart (set status to CLOSED)."""
-    record = get_cart(channel, cart_id)
+    record = get_cart(channel, cart_id, customer)
     record.cart_status = CartStatus.CLOSED
     record.save()
     return record
@@ -472,10 +502,7 @@ def merge_carts(
     geo_country: str | None = None,
 ) -> tuple[Cart, list]:
     """Merge guest cart into customer's cart. Guest cart is deleted after merge."""
-    customer_record = get_cart(channel, target_cart_id)
-    # SECURITY: validate target cart belongs to the authenticated customer
-    if customer and customer_record.customer is not None and customer_record.customer != customer:
-        raise Cart.DoesNotExist("Cart does not belong to this customer")
+    customer_record = get_cart(channel, target_cart_id, customer)
     # Only an open guest cart merges: one that became an order is protected by it and must not be deleted.
     guest_record = Cart.objects.filter(
         cart_id=guest_cart_id, channel=channel, customer=None, cart_status=CartStatus.NEW, order__isnull=True

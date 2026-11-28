@@ -13,6 +13,22 @@
 - Admin API: `mails` in the order detail, `POST …/orders/{uid}/mails/{kind}/resend/` (throttled per user).
 - Erasure blanks the recipient of the order's e-mails.
 
+### Changed
+
+- Client-visible: v2 cart changes follow the ownership rule of cart reads. `PATCH carts/{id}/items/`, `addresses/`,
+  `discounts/`, `shipping/`, `payment/`, `DELETE carts/{id}/` and the target of `POST carts/{id}/merge/` reach a
+  customer's cart only with that customer's JWT, a guest cart with its id as before; any other caller gets 404, as
+  `GET carts/{id}/` answers. One lookup serves reads and writes (`cart_service.find_cart` / `get_cart`).
+- Client-visible: discount codes are rate limited and the list is bounded. A request carrying discount codes (v1
+  cart POST/PUT/PATCH, v2 `PATCH carts/{id}/discounts/`) counts per client and cart, 30 a minute, only for codes
+  the cart does not already hold from its last processing: re-sending the cart's applied codes with an edit, or a
+  request without codes, is not counted. Pay codes and discount codes also count per client across carts, 120 a minute
+  (v1 `PAY_CODE_ADDRESS_RATE_LIMIT`, v2 `checkout_cart_payment_address`). Over a limit: 429, as for pay codes. One
+  request carries at most `MAX_DISCOUNT_CODES_PER_REQUEST` codes (10; v1 and v2 answer 400 above it). New settings:
+  `DISCOUNT_CODE_RATE_LIMIT`, `DISCOUNT_CODE_ADDRESS_RATE_LIMIT`, `DISCOUNT_CODE_RATE_WINDOW_SECONDS`,
+  `PAY_CODE_ADDRESS_RATE_LIMIT`, `MAX_DISCOUNT_CODES_PER_REQUEST`, throttle scopes `checkout_cart_discount`,
+  `checkout_cart_discount_address`, `checkout_cart_payment_address` (`docs/configuration.md`).
+
 ### Fixed
 
 - Client-visible: an order whose shipping method delivers to a pickup point (`method_type` `inpost` or

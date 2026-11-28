@@ -89,6 +89,24 @@ def test_notification_without_a_matching_signature_changes_nothing(channel, cust
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(
+    "unset", [{"signature_key": ""}, {"signature_key": None}, {}], ids=["empty", "none", "missing"]
+)
+def test_notification_without_a_configured_key_changes_nothing(channel, customer, unset):
+    """An empty key would yield an HMAC anybody can compute: the SDK refuses to build a client without one."""
+    payment_intent = _intent(channel, customer)
+    method = payment_intent.method
+    method.additional_data = {"api_key": "synthetic-api-key", **unset}
+    method.save()
+    body = {"paymentId": PAYNOW_PAYMENT_ID, "externalId": "SYNTHETIC-EXTERNAL", "status": "CONFIRMED"}
+
+    response = _notify(signature=_signature(json.dumps(body, separators=(",", ":")), key=""))
+
+    assert response.status_code == 404
+    assert _state(payment_intent) == UNTOUCHED
+
+
+@pytest.mark.django_db
 def test_notification_cannot_touch_another_gateways_payment(channel, customer):
     """Even when that payment's method happens to carry keys under the same names."""
     payment_intent = _intent(channel, customer, provider=PaymentProvider.STRIPE)
