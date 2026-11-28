@@ -24,6 +24,11 @@ from django_checkout.api.v2.exceptions import pydantic_error_response
 from django_checkout.api.v2.mixins import CheckoutChannelMixin
 from django_checkout.api.v2.openapi import CART_PARAM, CHANNEL_PARAM
 from django_checkout.api.v2.permissions import GUEST_PERMISSIONS, ChannelAPIKeyPermission
+from django_checkout.api.v2.throttling import (
+    CartDiscountAddressThrottle,
+    CartDiscountThrottle,
+    CartPaymentAddressThrottle,
+)
 from django_checkout.models import Cart
 from django_checkout.schemas.requests.cart import (
     AddressesPatchRequest,
@@ -104,7 +109,7 @@ class CartDetailView(CheckoutChannelMixin, APIView):
     def delete(self, request, cart_id, **kwargs):
         channel = self.get_channel()
         try:
-            cart_service.close_cart(channel, cart_id)
+            cart_service.close_cart(channel, cart_id, self.get_customer())
         except Cart.DoesNotExist:
             return Response(status=status.HTTP_404_NOT_FOUND)
         return Response(status=status.HTTP_204_NO_CONTENT)
@@ -205,6 +210,7 @@ class CartAddressesView(CheckoutChannelMixin, APIView):
 class CartDiscountsView(CheckoutChannelMixin, APIView):
     authentication_classes = [JWTAuthentication]
     permission_classes = GUEST_PERMISSIONS
+    throttle_classes = [CartDiscountThrottle, CartDiscountAddressThrottle]
 
     @extend_schema(
         summary="Apply discount codes",
@@ -336,7 +342,7 @@ class _CartPaymentThrottle(SimpleRateThrottle):
 class CartPaymentView(CheckoutChannelMixin, APIView):
     authentication_classes = [JWTAuthentication]
     permission_classes = GUEST_PERMISSIONS
-    throttle_classes = [_CartPaymentThrottle]
+    throttle_classes = [_CartPaymentThrottle, CartPaymentAddressThrottle]
 
     @extend_schema(
         summary="Select payment method",

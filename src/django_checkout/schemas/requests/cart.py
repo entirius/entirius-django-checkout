@@ -4,6 +4,7 @@
 
 from pydantic import BaseModel, Field, field_validator
 
+from django_checkout import settings as checkout_settings
 from django_checkout.domain.payment_redirect_target import is_allowed_continue_url
 
 # Opaque to checkout, but persisted verbatim into cart_body/order_body and echoed on
@@ -112,8 +113,18 @@ class AddressesPatchRequest(BaseModel):
 class DiscountsPatchRequest(BaseModel):
     """PATCH carts/{id}/discounts/ — apply or remove discount codes."""
 
-    codes: list[DiscountInput] = Field(default_factory=list, description="Discount codes to apply")
+    codes: list[DiscountInput] = Field(
+        default_factory=list, description="Discount codes to apply (at most `MAX_DISCOUNT_CODES_PER_REQUEST`, 10)"
+    )
     clear: bool = Field(False, description="Remove all manual codes (automatic rules stay)")
+
+    @field_validator("codes")
+    @classmethod
+    def _bounded_codes(cls, value: list[DiscountInput]) -> list[DiscountInput]:
+        limit = checkout_settings.MAX_DISCOUNT_CODES_PER_REQUEST
+        if len(value) > limit:
+            raise ValueError(f"At most {limit} discount codes per request.")
+        return value
 
 
 class ShippingPatchRequest(BaseModel):

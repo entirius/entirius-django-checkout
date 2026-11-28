@@ -21,13 +21,13 @@ from process_logger import ProcessLogger
 
 from django_checkout import settings as checkout_settings
 from django_checkout.domain.cart import process_cart
-from django_checkout.domain.dto.cart import CartMerge, CartRequest, CartResponse, CheckoutData
+from django_checkout.domain.dto.cart import CartMerge, CartRequest, CartResponse, CheckoutData, discount_codes
 from django_checkout.enums import CartStatus, PaymentProvider
 from django_checkout.models import Cart
 from django_checkout.services import cart_service
 from django_checkout.utils import redact_payment_secrets
 from django_checkout.utils.api.decorators import channel_view
-from django_checkout.utils.api.throttling import enforce_ip_rate_limit
+from django_checkout.utils.api.throttling import CodeRateLimit, enforce_code_rate_limit
 
 logger_process = ProcessLogger("CHECKOUT_CART")
 
@@ -77,13 +77,28 @@ def _throttle_pay_code(request, payment_method, cart_id=None) -> None:
     specifically the guessable code, so that is what gets the limit.
     """
     if _carries_pay_code(payment_method):
-        enforce_ip_rate_limit(
-            request,
+        limit = CodeRateLimit(
             scope="pay_code",
-            limit=checkout_settings.PAY_CODE_RATE_LIMIT,
+            per_cart=checkout_settings.PAY_CODE_RATE_LIMIT,
+            per_address=checkout_settings.PAY_CODE_ADDRESS_RATE_LIMIT,
             window_seconds=checkout_settings.PAY_CODE_RATE_WINDOW_SECONDS,
-            cart_id=cart_id,
         )
+        enforce_code_rate_limit(request, limit, cart_id)
+
+
+def _throttle_discount_codes(request, cart, record: Cart | None = None) -> None:
+    """Rate-limit only the requests that bring discount codes the cart does not hold yet, like pay codes.
+
+    A storefront sends the cart's codes back with every edit: those are not counted.
+    """
+    if cart_service.new_discount_codes(discount_codes(cart), record):
+        limit = CodeRateLimit(
+            scope="discount_code",
+            per_cart=checkout_settings.DISCOUNT_CODE_RATE_LIMIT,
+            per_address=checkout_settings.DISCOUNT_CODE_ADDRESS_RATE_LIMIT,
+            window_seconds=checkout_settings.DISCOUNT_CODE_RATE_WINDOW_SECONDS,
+        )
+        enforce_code_rate_limit(request, limit, record.cart_id if record else None)
 
 
 def _has_attach_side_effect_pm(payment_method) -> bool:
@@ -110,6 +125,7 @@ def _has_attach_side_effect_pm(payment_method) -> bool:
 @save_ip_and_country
 def post_cart(request, body: CartRequest, *args, **kwargs):
     _throttle_pay_code(request, body.payment_method)
+    _throttle_discount_codes(request, body.cart)
     customer = (
         request.user.customer if (request.user is not None and getattr(request.user, "is_customer", False)) else None
     )
@@ -270,6 +286,7 @@ def get_or_put_cart(request, cart_id, *args, **kwargs):
             logger_process.info("There is no cart with the given cart_id.", extra={"details": {"cart_id": cart_id}})
             raise NotFound
         else:
+            _throttle_discount_codes(request, body.cart, record)
             processed_data, messages = process_cart(
                 request.channel,
                 body,
@@ -344,6 +361,7 @@ def get_or_put_cart(request, cart_id, *args, **kwargs):
             logger_process.info("There is no cart with the given cart_id.", extra={"details": {"cart_id": cart_id}})
             raise NotFound
         else:
+            _throttle_discount_codes(request, body.cart, record)
             # Checkout data is all of cart information from PUT or CREATE in DB
             checkout_data = CheckoutData.Schema().load(record.cart_body)
             processed_data, messages = process_cart(

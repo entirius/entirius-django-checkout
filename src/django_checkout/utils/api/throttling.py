@@ -10,6 +10,7 @@ brute-force vector fully open on the path the storefront actually uses.
 """
 
 import uuid
+from dataclasses import dataclass
 
 from django.core.cache import cache
 from django_utils.api.exceptions import APIException
@@ -66,3 +67,23 @@ def enforce_ip_rate_limit(request, *, scope: str, limit: int, window_seconds: in
 
     if count > limit:
         raise TooManyRequests(message="Too many attempts. Try again later.")
+
+
+@dataclass(frozen=True)
+class CodeRateLimit:
+    """The allowance of one kind of guessable code: per client and cart, and per client across carts."""
+
+    scope: str
+    per_cart: int
+    per_address: int
+    window_seconds: int
+
+
+def enforce_code_rate_limit(request, limit: CodeRateLimit, cart_id: object = None) -> None:
+    """Count a request carrying a code in both buckets; rotating carts leaves the address bucket counting."""
+    enforce_ip_rate_limit(
+        request, scope=limit.scope, limit=limit.per_cart, window_seconds=limit.window_seconds, cart_id=cart_id
+    )
+    enforce_ip_rate_limit(
+        request, scope=f"{limit.scope}_address", limit=limit.per_address, window_seconds=limit.window_seconds
+    )
