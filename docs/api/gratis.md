@@ -1,4 +1,10 @@
 # Dokumentacja gratisów
+
+> A gift rule (`gratis_stepped`, `gratis_by_sku_in_cart`) needs a code and is never automatic: the shopper gets the
+> gift only by sending the rule's code with the picked SKU, as below. The admin API refuses a gift rule with
+> `automatic_applications: true` (400 `VALIDATION_ERROR` on `automatic_applications`), and reports a gift rule without
+> a code as `not_offerable_reason: "gift_without_code"`; check `django_checkout.W004` lists the active rules stored
+> either way. Details: [discounts.md](discounts.md#a-gift-rule-needs-a-code).
 ## Checkout - endpointy
 ### POST Cart/ Patch Cart
 

@@ -22,8 +22,13 @@ from rest_framework_simplejwt.authentication import JWTAuthentication
 
 from django_checkout.api.v2.exceptions import pydantic_error_response
 from django_checkout.api.v2.mixins import CheckoutChannelMixin
-from django_checkout.api.v2.openapi import CART_PARAM, CHANNEL_PARAM
+from django_checkout.api.v2.openapi import CART_LANGUAGE_PARAM, CART_PARAM, CHANNEL_PARAM
 from django_checkout.api.v2.permissions import GUEST_PERMISSIONS, ChannelAPIKeyPermission
+from django_checkout.api.v2.throttling import (
+    CartDiscountAddressThrottle,
+    CartDiscountThrottle,
+    CartPaymentAddressThrottle,
+)
 from django_checkout.models import Cart
 from django_checkout.schemas.requests.cart import (
     AddressesPatchRequest,
@@ -89,11 +94,12 @@ class CartDetailView(CheckoutChannelMixin, APIView):
         summary="Retrieve cart",
         description="Get cart by UUID.",
         tags=["Checkout Cart"],
+        parameters=[CART_LANGUAGE_PARAM],
         responses={200: CartV2Response},
     )
     def get(self, request, cart_id, **kwargs):
         record = self.get_cart_record(cart_id)
-        return Response(build_v2_cart_response_fresh(record))
+        return Response(build_v2_cart_response_fresh(record, request.query_params.get("language")))
 
     @extend_schema(
         summary="Close cart",
@@ -104,7 +110,7 @@ class CartDetailView(CheckoutChannelMixin, APIView):
     def delete(self, request, cart_id, **kwargs):
         channel = self.get_channel()
         try:
-            cart_service.close_cart(channel, cart_id)
+            cart_service.close_cart(channel, cart_id, self.get_customer())
         except Cart.DoesNotExist:
             return Response(status=status.HTTP_404_NOT_FOUND)
         return Response(status=status.HTTP_204_NO_CONTENT)
@@ -119,6 +125,7 @@ class CartLatestView(CheckoutChannelMixin, APIView):
         summary="Retrieve latest cart",
         description="Get the most recent active cart for authenticated customer.",
         tags=["Checkout Cart"],
+        parameters=[CART_LANGUAGE_PARAM],
         responses={200: CartV2Response},
     )
     def get(self, request, **kwargs):
@@ -127,7 +134,7 @@ class CartLatestView(CheckoutChannelMixin, APIView):
         record = cart_service.get_latest_cart(channel, customer)
         if record is None:
             return Response(status=status.HTTP_404_NOT_FOUND)
-        return Response(build_v2_cart_response_fresh(record))
+        return Response(build_v2_cart_response_fresh(record, request.query_params.get("language")))
 
 
 @extend_schema(parameters=[CHANNEL_PARAM, CART_PARAM])
@@ -137,7 +144,12 @@ class CartItemsView(CheckoutChannelMixin, APIView):
 
     @extend_schema(
         summary="Update cart items",
-        description="Replace cart items. Preserves addresses, shipping, payment, discounts.",
+        description=(
+            "Replace cart items. Preserves addresses, shipping, payment, discounts. With `language_code` (a language "
+            "of the channel) the cart takes that language in the same write: names, messages, later the order and its "
+            "e-mails follow it. A body with `language_code` alone keeps the lines as they are; a body with neither "
+            "`items` nor `language_code` is a 400."
+        ),
         tags=["Checkout Cart"],
         request=ItemsPatchRequest,
         responses={200: CartV2Response},
@@ -156,9 +168,10 @@ class CartItemsView(CheckoutChannelMixin, APIView):
             record, messages = cart_service.patch_items(
                 channel=channel,
                 cart_id=cart_id,
-                items=[item.model_dump() for item in body.items],
+                items=None if body.items is None else [item.model_dump() for item in body.items],
                 customer=customer,
                 geo_country=geo_country,
+                language_code=body.language_code,
             )
         except Cart.DoesNotExist:
             return Response(status=status.HTTP_404_NOT_FOUND)
@@ -205,6 +218,7 @@ class CartAddressesView(CheckoutChannelMixin, APIView):
 class CartDiscountsView(CheckoutChannelMixin, APIView):
     authentication_classes = [JWTAuthentication]
     permission_classes = GUEST_PERMISSIONS
+    throttle_classes = [CartDiscountThrottle, CartDiscountAddressThrottle]
 
     @extend_schema(
         summary="Apply discount codes",
@@ -246,10 +260,12 @@ class CartShippingMethodsView(CheckoutChannelMixin, APIView):
         summary="List available shipping methods",
         description="Returns shipping methods available for cart (based on address country, items, weight).",
         tags=["Checkout Cart"],
+        parameters=[CART_LANGUAGE_PARAM],
     )
     def get(self, request, cart_id, **kwargs):
         record = self.get_cart_record(cart_id)
-        return Response(_build_shipping_methods_response(record))
+        language = cart_service.display_language(record, request.query_params.get("language"))
+        return Response(_build_shipping_methods_response(record, lang_override=language))
 
 
 @extend_schema(parameters=[CHANNEL_PARAM, CART_PARAM])
@@ -297,10 +313,12 @@ class CartPaymentMethodsView(CheckoutChannelMixin, APIView):
         summary="List available payment methods",
         description="Returns payment methods available for cart (based on address country, currency, products).",
         tags=["Checkout Cart"],
+        parameters=[CART_LANGUAGE_PARAM],
     )
     def get(self, request, cart_id, **kwargs):
         record = self.get_cart_record(cart_id)
-        return Response(_build_payment_methods_response(record))
+        language = cart_service.display_language(record, request.query_params.get("language"))
+        return Response(_build_payment_methods_response(record, lang_override=language))
 
 
 class _CartPaymentThrottle(SimpleRateThrottle):
@@ -336,7 +354,7 @@ class _CartPaymentThrottle(SimpleRateThrottle):
 class CartPaymentView(CheckoutChannelMixin, APIView):
     authentication_classes = [JWTAuthentication]
     permission_classes = GUEST_PERMISSIONS
-    throttle_classes = [_CartPaymentThrottle]
+    throttle_classes = [_CartPaymentThrottle, CartPaymentAddressThrottle]
 
     @extend_schema(
         summary="Select payment method",

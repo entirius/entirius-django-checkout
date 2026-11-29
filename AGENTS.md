@@ -98,14 +98,14 @@ sub-resource PATCH pattern).
 
 Soft integrations (optional extras, lazy imports with graceful fallback): `qms` (stock sync command reads QMS
 sources), `vault` (card-on-file storage for PayU card payments), `returns` (returnable-orders lookup in
-`views/order.py`).
+`views/order.py`), `email` (order confirmation and cancellation e-mails: `OrderMail`, `worker/order_mail_tasks.py`).
 
 | Topic | Where |
 |---|---|
 | Data model | `docs/data-model.md` |
 | API surface (v1, v2), cart interfaces | `docs/api/checkout.md` |
 | API keys, errors, discounts, gratis | `docs/api/auth.md`, `docs/api/errors.md`, `docs/api/discounts.md`, `docs/api/gratis.md` |
-| Payment providers | `docs/api/payu.md`, `docs/api/paypal.md`, `docs/api/przelewy24.md` |
+| Payment providers | `docs/api/payu.md`, `docs/api/paypal.md`, `docs/api/przelewy24.md`, `docs/api/test-gateway.md` (offline, test stacks) |
 | Settings reference, soft integrations | `docs/configuration.md` |
 | Management commands | `docs/commands/README.md` |
 | Price fields of the cart | `docs/django_checkout_prices_info.md` |
@@ -148,6 +148,14 @@ toggles and defaults: `docs/configuration.md`.
 - PayPal notifications need `webhook_id` in the method's `additional_data` and are verified by PayPal's
   verify-webhook-signature postback (403 without the id, on a failed or unreachable check, or for a non-PayPal
   payment); `checks.py` reports PayPal methods that lack it as `django_checkout.W002`.
+- `test_gateway` (`domain/payment_provider/test_gateway_payment_provider.py`) is an online gateway that never calls
+  outside, for test stacks: on only with `CHECKOUT_TEST_GATEWAY is True` and `ENVIRONMENT` in
+  `TEST_GATEWAY_ENVIRONMENTS` (`development`, `local`, `test`; fail closed, `is_test_gateway_allowed`). The gate holds where methods are listed and accepted (`PaymentMethod.objects.usable()`
+  in `Cart.available_payment_methods` and `validate_payment_method`) and where the provider is resolved (its
+  `__init__` raises `TestGatewayDisabled`); `OrderValidation` refuses an order whose revalidated payment entry is
+  invalid (409 / 403 `PAYMENT_OPTION_NOT_SELECTED`), so a cart stored while it was on never reaches the provider.
+  `checks.py` W003 warns when the setting is on outside those environments. A new place that offers or accepts a method by query starts from
+  `usable()`. It never marks a payment paid and has no notification endpoint: keep it that way.
 - Gateway statuses go through `domain/payment_provider/notification_state.py` (`apply_payment_status` under
   `lock_payment_intent`): COMPLETE is final, CANCELLED yields only to COMPLETE, orders are confirmed / cancelled only
   while they await payment. BI finish tags are grouped on in reports: keep their wording (`describe`).
@@ -171,3 +179,15 @@ toggles and defaults: `docs/configuration.md`.
   `import-discount-rules`) calls `refuse_clash` / `refuse_scope_change`; a new one must too. No DB constraint
   (channels and currencies are M2M): stored clashes keep working and the `checkout.discount_codes` check
   (`entirius_config`, shown by munin) lists them.
+- A gift rule (`gratis_stepped`, `gratis_by_sku_in_cart`) is offered only through its codes and never automatically
+  (`services/gift_rules.py`): every write path (v2 admin service, Django admin rule form, `import-discount-rules`)
+  calls `refuse_automatic_gift`; a new one must too. A gift rule without a code is allowed (codes come after the rule)
+  and reported: `not_offerable_reason` in the admin API, check `django_checkout.W004`. The cart never offers an
+  automatic gift rule and leaves it out of priority arbitration (`domain/validators/discounts.py`, `automatic_arbiters`),
+  so a stored one blocks no other rule; coded gift rules arbitrate as any coded rule.
+- Order e-mails have exactly four hooks: `Order.create` (skipped for a part of a split purchase),
+  `split_orders_by_attribute` (once, after every part exists) and the `confirmed` / `canceled` transitions in
+  `Order.save`. Each only registers an after-commit callback (`services/order_mail.py`) that reloads the order and
+  never raises into the order flow; the unique (order, kind) row of `OrderMail` is the only guard against a second
+  e-mail — do not add another. `order_created_signal` is not used: a falsy receiver aborts `Order.create`. Tests run
+  the callbacks with `django_capture_on_commit_callbacks(execute=True)`.

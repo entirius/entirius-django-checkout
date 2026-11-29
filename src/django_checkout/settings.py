@@ -150,3 +150,22 @@ PAYMENT_REDIRECT_ALLOWED_HOSTS = getattr(settings, "PAYMENT_REDIRECT_ALLOWED_HOS
 # regular cart operations are not throttled.
 PAY_CODE_RATE_LIMIT = int(getattr(settings, "PAY_CODE_RATE_LIMIT", 30))
 PAY_CODE_RATE_WINDOW_SECONDS = int(getattr(settings, "PAY_CODE_RATE_WINDOW_SECONDS", 60))
+# Per client across carts, in the same window: a fresh cart opens no fresh allowance.
+PAY_CODE_ADDRESS_RATE_LIMIT = int(getattr(settings, "PAY_CODE_ADDRESS_RATE_LIMIT", 120))
+
+# DISCOUNT CODE RATE LIMIT
+# Same mechanism for requests carrying discount codes (v1 cart writes; v2 uses DEFAULT_THROTTLE_RATES
+# "checkout_cart_discount" / "checkout_cart_discount_address"). Requests without codes are not counted.
+DISCOUNT_CODE_RATE_LIMIT = int(getattr(settings, "DISCOUNT_CODE_RATE_LIMIT", 30))
+DISCOUNT_CODE_ADDRESS_RATE_LIMIT = int(getattr(settings, "DISCOUNT_CODE_ADDRESS_RATE_LIMIT", 120))
+DISCOUNT_CODE_RATE_WINDOW_SECONDS = int(getattr(settings, "DISCOUNT_CODE_RATE_WINDOW_SECONDS", 60))
+# Most discount codes one request may carry (v1 cart body, v2 PATCH discounts/).
+MAX_DISCOUNT_CODES_PER_REQUEST = int(getattr(settings, "MAX_DISCOUNT_CODES_PER_REQUEST", 10))
+
+# ORDER E-MAILS (extra `email`): no beat, every send is triggered by an order transition.
+CHECKOUT_ORDER_CONFIRMATION_EMAIL = getattr(settings, "CHECKOUT_ORDER_CONFIRMATION_EMAIL", True)
+CHECKOUT_ORDER_CANCELED_EMAIL = getattr(settings, "CHECKOUT_ORDER_CANCELED_EMAIL", True)
+
+# TEST GATEWAY: the payment provider `test_gateway` (an online gateway that never calls outside) exists only when this
+# is True and ENVIRONMENT is "development", "local" or "test". Test stacks only (docs/api/test-gateway.md).
+CHECKOUT_TEST_GATEWAY = getattr(settings, "CHECKOUT_TEST_GATEWAY", False)

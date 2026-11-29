@@ -1,5 +1,100 @@
 # Changelog
 
+## 10.2.0 — 2026-11-29
+
+### Added
+
+- Admin API: `not_offerable_reason` in the discount rule list and detail (read-only): `gift_without_code` for a
+  gift rule (`gratis_stepped`, `gratis_by_sku_in_cart`) without a code, `automatic_gift` for an automatic gift rule
+  stored before the admin refused it, `null` when the rule's setup does not rule it out (expired or used-up codes and
+  an inactive rule are not covered); declared as an enum in OpenAPI. Such a rule shows as active and is never offered to a shopper:
+  a gift is offered only through its codes. System check `django_checkout.W004` (`entirius_config`, shown by munin;
+  `manage.py check --database default`) lists the active gift rules stored either way, per channel.
+- v2 cart: every cart response states the cart's stored language as `language_code`. `PATCH carts/{id}/items/`
+  takes an optional `language_code`: a language of the channel becomes the cart's language in the same write, and
+  the method names, cart messages, the order and its e-mails follow it; discount codes, addresses, selected methods,
+  the delivery point and the comment stay. Without it, or with a language the channel lacks, the stored language
+  stays. `GET carts/{id}/` and `carts/latest/` take `?language=` for the names they show, as the method lists do.
+- v2 `PATCH carts/{id}/items/` takes `language_code` alone (`items` left out): the stored lines stay as they are and
+  the cart is recalculated in the new language. A body with neither is the 400 of a missing `items`, as before.
+- Django admin: the checkout channel's `languages` can be edited.
+- Order confirmation and cancellation e-mails (extra `email`, `entirius-django-email`; the order e-mail services
+  ship in email 4.4.0, the pin follows once it is on PyPI). One confirmation per purchase, at placement for offline
+  payments and at the first `confirmed` transition for online gateways, one listing every part of a split purchase;
+  one cancellation for a cancelled order whose purchase was confirmed. Sent by the Celery task
+  `django_checkout.send_order_mail` with a retry ladder, logged in the new `OrderMail` model (migration `0085`).
+  Settings `CHECKOUT_ORDER_CONFIRMATION_EMAIL`, `CHECKOUT_ORDER_CANCELED_EMAIL` (both on).
+- Admin API: `mails` in the order detail, `POST …/orders/{uid}/mails/{kind}/resend/` (throttled per user).
+- Erasure blanks the recipient of the order's e-mails.
+- Payment provider `test_gateway` for test stacks: an online gateway for every rule of the module (the order
+  e-mails wait for the `confirmed` transition) that never calls outside. Placing an order leaves it `unpaid` with a
+  `pending` payment; staff confirm or cancel it through the admin order status and cancel endpoints. It marks
+  nothing paid and has no notification endpoint. Off by default: only `CHECKOUT_TEST_GATEWAY = True` turns it on, and
+  only where `ENVIRONMENT` is exactly `"development"`, `"local"` or `"test"` (any other name, casing or a missing
+  `ENVIRONMENT` keeps it off; a deployment that names its environments differently cannot use it). While off, a
+  method with this provider is not listed for a cart, a cart that names it is invalid, and resolving its provider
+  raises `TestGatewayDisabled`. System check `django_checkout.W003` (warning, no database) reports the setting on
+  outside those environments. Delete `test_gateway` payment methods before downgrading below this version: an older
+  version treats them as ordinary offline methods. Before, an online payment
+  could not be placed without a call to a payment provider, so these flows could not be tested offline. Migration
+  `0086` (the provider's choices; no schema change). `docs/api/test-gateway.md`.
+
+### Changed
+
+- Admin: a gift rule (`gratis_stepped`, `gratis_by_sku_in_cart`) with `automatic_applications` is refused, since the
+  cart never offers it. v2 `POST discount-rules/` answers 400 `VALIDATION_ERROR` on `automatic_applications`;
+  `PATCH discount-rules/{id}/` answers 400 only when the pair (`modifier`, `automatic_applications`) changes from its
+  stored values into that combination: on `automatic_applications` when the request switches the flag on, else on
+  `modifier`, and nothing changes. A stored automatic gift rule sent back with the pair unchanged (the CMS sends the
+  whole rule: a rename, `is_active: false`) is saved, and a request that turns the flag off fixes it; changing the
+  gift type while the flag stays on is refused. The Django admin rule form refuses the same change on the field;
+  `import-discount-rules` skips and counts a gift row that is automatic or whose flag is no boolean, with a warning.
+  Gift rules without a code are still accepted (codes are added after the rule) and reported instead.
+  `docs/api/discounts.md#a-gift-rule-needs-a-code`.
+- Client-visible: v2 cart changes follow the ownership rule of cart reads. `PATCH carts/{id}/items/`, `addresses/`,
+  `discounts/`, `shipping/`, `payment/`, `DELETE carts/{id}/` and the target of `POST carts/{id}/merge/` reach a
+  customer's cart only with that customer's JWT, a guest cart with its id as before; any other caller gets 404, as
+  `GET carts/{id}/` answers. One lookup serves reads and writes (`cart_service.find_cart` / `get_cart`).
+- Client-visible: discount codes are rate limited and the list is bounded. A request carrying discount codes (v1
+  cart POST/PUT/PATCH, v2 `PATCH carts/{id}/discounts/`) counts per client and cart, 30 a minute, only for codes
+  the cart does not already hold from its last processing: re-sending the cart's applied codes with an edit, or a
+  request without codes, is not counted. Pay codes and discount codes also count per client across carts, 120 a minute
+  (v1 `PAY_CODE_ADDRESS_RATE_LIMIT`, v2 `checkout_cart_payment_address`). Over a limit: 429, as for pay codes. One
+  request carries at most `MAX_DISCOUNT_CODES_PER_REQUEST` codes (10; v1 and v2 answer 400 above it). New settings:
+  `DISCOUNT_CODE_RATE_LIMIT`, `DISCOUNT_CODE_ADDRESS_RATE_LIMIT`, `DISCOUNT_CODE_RATE_WINDOW_SECONDS`,
+  `PAY_CODE_ADDRESS_RATE_LIMIT`, `MAX_DISCOUNT_CODES_PER_REQUEST`, throttle scopes `checkout_cart_discount`,
+  `checkout_cart_discount_address`, `checkout_cart_payment_address` (`docs/configuration.md`).
+
+### Fixed
+
+- Client-visible: an automatic gift rule (`gratis_stepped`, `gratis_by_sku_in_cart`, `automatic_applications`) no
+  longer takes part in the priority arbitration of automatic rules. It never applies, but a gift rule matches every
+  product of the channel, so one with the lowest priority and not combinable won the arbitration and kept every other
+  discount out of the cart: automatic rules vanished and typed codes came back `blocked_by_exclusive_rule`. Those
+  discounts apply again; no gift is offered for such a rule, as before. Coded gift rules arbitrate as before.
+- Client-visible: v2 cart method lists (`GET carts/{id}/shipping-methods/`, `payment-methods/`) answer in the
+  `?language=` the storefront sends when the channel has that language, else in the cart's stored language; before
+  they ignored it and always used the language the cart was created with. A visitor reading the shop in another
+  language than the channel default, or switching language with a cart, now gets the method names of their language.
+- Client-visible: v2 `POST carts/` no longer stores a `language_code` the channel lacks: such a cart falls back to the
+  channel default. Before it was stored as sent, its method lists named no method (`name: null`) and the order took
+  it. A cart stored that way reads and lists its methods in the channel default, and its next v2 write stores the
+  default. Upgrade: every language a v2 storefront serves must be in the checkout channel's `languages` (the default
+  language always counts); otherwise its carts answer in the channel default.
+- v1 cart method lists: a `?lang=` that is not two letters counts as a missing one (the cart's language, else the
+  channel default) instead of going into the name lookup as sent; a two-letter `?lang=` works as before, whether
+  or not the channel lists it, and is read in any case.
+- Client-visible: an order whose payment entry the cart's revalidation refuses (a code no method of the channel has,
+  or a method no longer offered to the cart) is refused: v2 `POST orders/` answers 409 `PAYMENT_OPTION_NOT_SELECTED`
+  (v1 403 with the same status) and nothing is ordered. It answered 500 (v2) or a generic 403 (v1).
+- Client-visible: an order whose shipping method delivers to a pickup point (`method_type` `inpost` or
+  `pickup_point`) and whose cart names no point is refused: v2 `POST orders/` answers 409 `DELIVERY_POINT_NOT_SELECTED`
+  (v1 answers 403 with the same status), and nothing is ordered. Such an order was created without a point, so
+  nobody knew where to send the parcel. A storefront sends the point with `PATCH carts/{id}/shipping/`
+  (`delivery_point`); methods of the other types do not change.
+- Removed the dead `Cart.available_delivery_points` property: it used a `DeliveryPoint` model that is no longer
+  imported, so calling it raised `NameError`.
+
 ## 10.1.1 — 2026-11-04
 
 ### Security

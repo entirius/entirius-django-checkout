@@ -355,11 +355,16 @@ def validate_discounts(
     query_automatic = base_query.filter(automatic_applications=True).exclude(
         modifier__in=[ModifiersForDiscountRule.GRATIS_BY_SKU_IN_CART, ModifiersForDiscountRule.GRATIS_STEPPED]
     )
+    # A gift rule is offered only through its codes: an automatic one never applies, so it does not arbitrate
+    # either (it matches every product of the channel and would keep the other rules out).
+    automatic_arbiters = Q(automatic_applications=True) & ~Q(
+        modifier__in=[ModifiersForDiscountRule.GRATIS_BY_SKU_IN_CART, ModifiersForDiscountRule.GRATIS_STEPPED]
+    )
 
     if discounts:
-        combined_query = base_query.filter(Q(codes__code__in=discount_codes) | Q(automatic_applications=True))
+        combined_query = base_query.filter(Q(codes__code__in=discount_codes) | automatic_arbiters)
     else:
-        combined_query = base_query.filter(automatic_applications=True)
+        combined_query = base_query.filter(automatic_arbiters)
 
     highest_priority_discount_rule = get_highest_priority_rule_for_cart(combined_query, cart_data, channel)
 

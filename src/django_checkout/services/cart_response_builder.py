@@ -62,7 +62,7 @@ def build_v2_cart_response(record: Cart, messages: list | None = None) -> dict:
     return result
 
 
-def build_v2_cart_response_fresh(record: Cart) -> dict:
+def build_v2_cart_response_fresh(record: Cart, language: str | None = None) -> dict:
     """Build a v2 cart response with automatic discounts re-discovered.
 
     GET endpoints serialize the stored ``cart_body`` as-is, but automatic
@@ -75,11 +75,16 @@ def build_v2_cart_response_fresh(record: Cart) -> dict:
     (never saved) so the Cart's computed properties (free shipping, tax rates)
     read the fresh data. On any recompute failure it falls back to the stored
     snapshot — a read must not 500 because of discount processing.
+
+    ``language`` (a ``?language=`` of the read) names the methods and items for this response only, when the
+    channel has it; otherwise the stored language names them, or the channel default for a stored language the
+    channel lacks. The response still states the stored ``language_code``.
     """
     from django_checkout.services import cart_service
 
     try:
-        processed = cart_service.recompute_checkout_data(record)
+        shown = cart_service.display_language(record, language)
+        processed = cart_service.recompute_checkout_data(record, language_code=shown)
         record.cart_body = sanitize(asdict(processed))
     except Exception:
         logger.exception("Fresh recompute failed for cart %s, serving stored snapshot", record.cart_id)

@@ -309,6 +309,27 @@ class TestGratisIsNotOffered:
         assert _offered_gratis(channel) == []
 
 
+class TestAGiftIsOfferedOnlyThroughItsCode:
+    """The cart offers a gift rule by looping over its codes, and the automatic path leaves gift rules out.
+
+    So a gift rule without a code, or an automatic one, never reaches a cart: the admin refuses the automatic one
+    and reports the codeless one (``not_offerable_reason``). These pin the cart side, which stays as it is.
+    """
+
+    def test_a_gift_rule_without_a_code_is_never_offered(self, channel, supplier, gratis_rule, priced_catalog):
+        _stock(channel, supplier, GIFT_SKU, quantity=5)
+
+        assert _offered_gratis(channel) == []
+
+    def test_an_automatic_gift_rule_is_never_offered_even_with_a_code(
+        self, channel, supplier, gratis_code, priced_catalog
+    ):
+        _stock(channel, supplier, GIFT_SKU, quantity=5)
+        DiscountRuleCode.objects.filter(pk=gratis_code.rule_id).update(automatic_applications=True)
+
+        assert _offered_gratis(channel) == []
+
+
 class TestTheCartFlowPassesTheCustomerDown:
     """The stock check only sees a customer if the cart pipeline hands one down.
 

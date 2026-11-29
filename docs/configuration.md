@@ -14,6 +14,31 @@ services that install django-checkout-voucher), `CUSTOMS_THRESHOLD_ENABLED` (Fal
 `USE_CACHED_VIEWS` (False), `ADD_MAX_AVAILABLE_QUANTITY` (True), `GRATIS_MECHANISM` (1),
 `AUTOPAY_HASH_KEY` (None; `{channel_idx: hash key}`, an Autopay ITN of a channel without a non-empty key is refused), `GLOBAL_STOCK_RESERVATION_CHANNELS` ([]; a single-element list raises).
 
+Guessable codes are rate limited per client (the address rules of `utils/api/throttling.py`), counted only on
+requests that carry a code, in a fixed window. A discount code counts only when the cart does not hold it from its
+last processing (`cart_service.new_discount_codes`; exact match, as the validator matches codes): the codes a
+storefront sends back with every cart edit are not counted. The cart keeps only the codes that applied, so a rejected
+code counts each time it is sent; a cart creation counts every code it carries. Each kind has a bucket per client and cart and one per client across
+carts; over either the request gets 429. Voucher pay codes: v1 `PAY_CODE_RATE_LIMIT` (30) and
+`PAY_CODE_ADDRESS_RATE_LIMIT` (120) per `PAY_CODE_RATE_WINDOW_SECONDS` (60); v2 `PATCH carts/{id}/payment/`
+`DEFAULT_THROTTLE_RATES["checkout_cart_payment"]` (`30/minute`, every request) and
+`["checkout_cart_payment_address"]` (`120/minute`). Discount codes: v1 cart POST/PUT/PATCH
+`DISCOUNT_CODE_RATE_LIMIT` (30) and `DISCOUNT_CODE_ADDRESS_RATE_LIMIT` (120) per
+`DISCOUNT_CODE_RATE_WINDOW_SECONDS` (60); v2 `PATCH carts/{id}/discounts/` `["checkout_cart_discount"]`
+(`30/minute`) and `["checkout_cart_discount_address"]` (`120/minute`). `MAX_DISCOUNT_CODES_PER_REQUEST` (10) caps the
+codes one request carries (v1 and v2 answer their validation error, 400).
+
+Order e-mails (extra `email`, [`docs/api/checkout.md`](api/checkout.md#order-e-mails)): `CHECKOUT_ORDER_CONFIRMATION_EMAIL`
+(True) and `CHECKOUT_ORDER_CANCELED_EMAIL` (True) switch each kind off. No beat schedule: every send is triggered by
+the order's creation or status change and runs in the Celery task `django_checkout.send_order_mail` (default queue
+`celery`); a retried send waits in the broker. `DEFAULT_THROTTLE_RATES["checkout_order_mail_resend"]` overrides the
+resend throttle (`30/hour`).
+
+Test gateway ([`docs/api/test-gateway.md`](api/test-gateway.md)): `CHECKOUT_TEST_GATEWAY` (False) turns on the
+payment provider `test_gateway`, an online gateway that never calls outside, for test stacks. Only `True` turns it on,
+and only where `ENVIRONMENT` is `"development"`, `"local"` or `"test"`; a deployment that names its environments
+differently cannot use it. On elsewhere, the system check `django_checkout.W003` warns.
+
 ## Soft integrations (optional extras)
 
 | Extra | Package | Used for |
@@ -21,6 +46,7 @@ services that install django-checkout-voucher), `CUSTOMS_THRESHOLD_ENABLED` (Fal
 | `qms` | entirius-django-qms | stock sync command reads QMS warehouse/xray sources |
 | `vault` | entirius-django-vault | card-on-file storage for PayU card payments |
 | `returns` | entirius-django-returns | returnable-orders lookup in `views/order.py` |
+| `email` | entirius-django-email | order confirmation and cancellation e-mails: `OrderMail` log, send task, admin resend |
 
 Own satellite `django-returns` is imported lazily with graceful fallback; it depends on this
 package (never the other way round), hence an extra — not a runtime dep.

@@ -27,6 +27,8 @@ class PaymentProvider(TextChoices):
     AUTOPAY = "autopay", _("Autopay")
     STRIPE = "stripe", _("Stripe")
     VOUCHER = "voucher", _("Voucher / Gift card")
+    # Test stacks only, moves no money; gated by CHECKOUT_TEST_GATEWAY (test_gateway_payment_provider.py).
+    TEST_GATEWAY = "test_gateway", _("TEST gateway - no payment, test stacks only")
 
     @staticmethod
     def requires_code():
@@ -64,3 +66,19 @@ class PaymentProvider(TextChoices):
             # VoucherPaymentProvider against the Voucher table.
             return bool(code) and bool(re.fullmatch(r"[A-Za-z0-9_\-:,]+", code))
         return True
+
+
+# Providers that settle online through a payment gateway: their orders are confirmed by a payment notification.
+ONLINE_GATEWAY_PROVIDERS = frozenset(
+    {
+        PaymentProvider.PAYU,
+        PaymentProvider.PAYU_CARD,
+        PaymentProvider.PAYU_BLIK,
+        PaymentProvider.PAYPAL,
+        PaymentProvider.PAYNOW,
+        PaymentProvider.PRZELEWY24,
+        PaymentProvider.AUTOPAY,
+        PaymentProvider.STRIPE,
+        PaymentProvider.TEST_GATEWAY,
+    }
+)

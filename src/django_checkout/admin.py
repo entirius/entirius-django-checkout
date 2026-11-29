@@ -33,6 +33,7 @@ from django_checkout.models import (
     LinkedProducts,
     Order,
     OrderAttachment,
+    OrderMail,
     OrderStatusLabel,
     PaymentIntent,
     PaymentMethod,
@@ -62,6 +63,7 @@ from django_checkout.services.code_clashes import (
     refuse_clash,
     refuse_scope_change,
 )
+from django_checkout.services.gift_rules import AutomaticGiftRule, refuse_automatic_gift
 from django_checkout.signals import order_additional_info
 from django_checkout.utils.api_keys import access_installed, mask_key
 from django_checkout.worker.export_discount_rules import export_discount_rules_to_csv
@@ -132,6 +134,8 @@ class ChannelAdmin(admin.ModelAdmin):
         "order_pretty_id_prefix",
     ]
     search_fields = ["idx", "label"]
+    # The languages a v2 cart accepts (the default always counts): every language a storefront serves belongs here.
+    filter_horizontal = ["languages"]
     fieldsets = (
         (
             None,
@@ -140,6 +144,7 @@ class ChannelAdmin(admin.ModelAdmin):
                     "idx",
                     "label",
                     "default_language",
+                    "languages",
                     "default_currency",
                     "default_country",
                     "min_order_price",
@@ -212,6 +217,25 @@ class OrderSplitInline(TabularInlinePaginated):
     extra = 0
     ordering = ("-updated",)
     autocomplete_fields = ["original_order", "original_cart", "split_cart", "split_order"]
+
+
+@admin.register(OrderMail)
+class OrderMailAdmin(admin.ModelAdmin):
+    """The e-mail log of the orders: read only, a resend goes through the admin API."""
+
+    list_display = ["order", "kind", "status", "attempts", "sent_at", "created"]
+    list_filter = ["status", "kind"]
+    list_select_related = ["order"]
+    readonly_fields = [field.name for field in OrderMail._meta.fields]
+
+    def has_add_permission(self, request) -> bool:
+        return False
+
+    def has_change_permission(self, request, obj=None) -> bool:
+        return False
+
+    def has_delete_permission(self, request, obj=None) -> bool:
+        return False
 
 
 @admin.register(Order)
@@ -984,8 +1008,23 @@ class CreatedAtDateRangeFilter(SimpleListFilter):
         return queryset
 
 
+class DiscountRuleCodeAdminForm(forms.ModelForm):
+    """A gift rule never applies automatically (``gift_rules``); a stored one keeps edits that leave both fields."""
+
+    def clean(self):
+        cleaned_data = super().clean()
+        if self.instance.pk and not {"modifier", "automatic_applications"} & set(self.changed_data):
+            return cleaned_data
+        try:
+            refuse_automatic_gift(cleaned_data.get("modifier"), cleaned_data.get("automatic_applications"))
+        except AutomaticGiftRule as exc:
+            self.add_error(exc.field, exc.client_message)
+        return cleaned_data
+
+
 @admin.register(DiscountRuleCode)
 class DiscountRuleCodeAdmin(admin.ModelAdmin):
+    form = DiscountRuleCodeAdminForm
     list_display = [
         "name",
         "modifier",

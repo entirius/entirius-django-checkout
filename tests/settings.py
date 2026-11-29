@@ -23,6 +23,7 @@ TMP_DIR = "/tmp/checkout-test-tmp"
 
 # Required by django_checkout.bi at import time.
 BI_ENVIRONMENT = "test"
+ENVIRONMENT = "test"  # an environment the test gateway accepts (TEST_GATEWAY_ENVIRONMENTS)
 BI_BUSINESS_UNIT = "test"
 
 # Postgres required (JSONField lookups, cross-app FK to pim/accounts/regional squashes).
@@ -46,6 +47,9 @@ INSTALLED_APPS = [
     "django_pricemanager",
     "django_checkout",
 ]
+# Soft integration (extra `email`): the order e-mail tests skip without it.
+if find_spec("django_email"):
+    INSTALLED_APPS.append("django_email")
 # Soft dependency: with django-access importable (zeno) keys are checked as access tokens;
 # ENTIRIUS_TEST_NO_ACCESS=1 (make test-legacy) runs the legacy key path.
 if find_spec("django_access") and not os.environ.get("ENTIRIUS_TEST_NO_ACCESS"):
