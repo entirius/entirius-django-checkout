@@ -16,8 +16,12 @@
   e-mails wait for the `confirmed` transition) that never calls outside. Placing an order leaves it `unpaid` with a
   `pending` payment; staff confirm or cancel it through the admin order status and cancel endpoints. It marks
   nothing paid and has no notification endpoint. Off by default: only `CHECKOUT_TEST_GATEWAY = True` turns it on, and
-  never where `ENVIRONMENT` is `"production"`. While off, a method with this provider is not listed for a cart, a
-  cart that names it is invalid, and resolving its provider raises `TestGatewayDisabled`. Before, an online payment
+  only where `ENVIRONMENT` is exactly `"development"`, `"local"` or `"test"` (any other name, casing or a missing
+  `ENVIRONMENT` keeps it off; a deployment that names its environments differently cannot use it). While off, a
+  method with this provider is not listed for a cart, a cart that names it is invalid, and resolving its provider
+  raises `TestGatewayDisabled`. System check `django_checkout.W003` (warning, no database) reports the setting on
+  outside those environments. Delete `test_gateway` payment methods before downgrading below this version: an older
+  version treats them as ordinary offline methods. Before, an online payment
   could not be placed without a call to a payment provider, so these flows could not be tested offline. Migration
   `0086` (the provider's choices; no schema change). `docs/api/test-gateway.md`.
 
@@ -39,6 +43,9 @@
 
 ### Fixed
 
+- Client-visible: an order whose payment entry the cart's revalidation refuses (a code no method of the channel has,
+  or a method no longer offered to the cart) is refused: v2 `POST orders/` answers 409 `PAYMENT_OPTION_NOT_SELECTED`
+  (v1 403 with the same status) and nothing is ordered. It answered 500 (v2) or a generic 403 (v1).
 - Client-visible: an order whose shipping method delivers to a pickup point (`method_type` `inpost` or
   `pickup_point`) and whose cart names no point is refused: v2 `POST orders/` answers 409 `DELIVERY_POINT_NOT_SELECTED`
   (v1 answers 403 with the same status), and nothing is ordered. Such an order was created without a point, so

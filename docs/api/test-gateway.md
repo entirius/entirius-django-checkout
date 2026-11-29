@@ -20,17 +20,27 @@ status flow. A real gateway (`payu`, `stripe`, ...) calls its provider when an o
 Off by default. It is on only when both hold:
 
 - `CHECKOUT_TEST_GATEWAY = True` in the service settings (exactly `True`: `"1"` or `"true"` keep it off);
-- `ENVIRONMENT` is not `"production"`. Production refuses it whatever the setting says; there is no setting to drop
-  that.
+- `ENVIRONMENT` is exactly `"development"`, `"local"` or `"test"` (`TEST_GATEWAY_ENVIRONMENTS`). Any other name, another
+  casing (`"Test"`), `"prod"`, `"staging"`, or no `ENVIRONMENT` at all keeps it off; there is no setting to widen the
+  list. A deployment that names its test environments differently cannot use the test gateway.
 
 While it is off a method with the provider `test_gateway` is not listed for a cart (v1 and v2
-`carts/{id}/payment-methods/`), a cart that names it is invalid ("Payment method with this code does not exists."),
-so no order is placed with it, and resolving its provider raises `TestGatewayDisabled` (the last line for a cart
-stored while the gateway was on). A setting changed at runtime needs the service and the workers restarted.
+`carts/{id}/payment-methods/`) and a cart that names it is invalid ("Payment method with this code does not exists.").
+Placing an order from such a cart, also one stored while the gateway was on, is refused as a cart without a usable
+payment method: v2 `POST orders/` answers 409 `PAYMENT_OPTION_NOT_SELECTED`, v1 403 with the same status, and nothing
+is created. Resolving its provider raises `TestGatewayDisabled`. A setting changed at runtime needs the service and
+the workers restarted.
+
+The system check `django_checkout.W003` (a warning, no database) reports the setting on in an environment outside the
+list.
+
+Downgrading: delete every `test_gateway` payment-method row before going back to a module version without the gate.
+An older version treats such a row as an ordinary offline method (no gate, the confirmation at placement).
 
 ## Setting up a test stack
 
-1. In the settings of the stack: `CHECKOUT_TEST_GATEWAY = True` (and `ENVIRONMENT` other than `"production"`).
+1. In the settings of the stack: `CHECKOUT_TEST_GATEWAY = True` and `ENVIRONMENT` one of `"development"`, `"local"`,
+   `"test"`.
 2. A payment method of the channel with that provider, any code. Name it so the storefront says it is a test, e.g.
    as a fixture:
 

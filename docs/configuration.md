@@ -36,7 +36,8 @@ resend throttle (`30/hour`).
 
 Test gateway ([`docs/api/test-gateway.md`](api/test-gateway.md)): `CHECKOUT_TEST_GATEWAY` (False) turns on the
 payment provider `test_gateway`, an online gateway that never calls outside, for test stacks. Only `True` turns it on,
-and never where `ENVIRONMENT` is `"production"`.
+and only where `ENVIRONMENT` is `"development"`, `"local"` or `"test"`; a deployment that names its environments
+differently cannot use it. On elsewhere, the system check `django_checkout.W003` warns.
 
 ## Soft integrations (optional extras)
 
