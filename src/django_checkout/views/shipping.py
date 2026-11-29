@@ -15,7 +15,7 @@ from django_checkout.domain.dto.cart import CheckoutData
 from django_checkout.models import Cart
 from django_checkout.settings import CUSTOMS_THRESHOLD_ENABLED
 from django_checkout.utils.api.decorators import channel_view
-from django_checkout.utils.api.utils import paginate, resolve_language
+from django_checkout.utils.api.utils import paginate, resolve_language, two_letter_language
 
 logger_process = ProcessLogger("CHECKOUT_CART")
 
@@ -136,6 +136,7 @@ def get_shipping_methods_for_cart(request, cart_id, *args, **kwargs):
     if record is None:
         logger_process.info("There is no cart with the given cart_id.", extra={"details": {"cart_id": cart_id}})
         raise NotFound
-    result = _build_shipping_methods_response(record, lang_override=request.GET.get("lang", None))
+    # A ?lang= that is no two-letter code is ignored (as a missing one): it would reach a JSON key lookup.
+    result = _build_shipping_methods_response(record, lang_override=two_letter_language(request.GET.get("lang", None)))
     pagination, paginated_data = paginate(request.GET, result)
     return PaginatedResponse(pagination, list(paginated_data))
