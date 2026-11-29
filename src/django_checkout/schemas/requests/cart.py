@@ -93,7 +93,13 @@ class CartCreateRequest(BaseModel):
 
     items: list[ItemInput] = Field(description="Initial cart items")
     currency_code: str = Field(min_length=3, max_length=3, description="Currency ISO code", examples=["EUR"])
-    language_code: str | None = Field(None, min_length=2, max_length=2, description="Language ISO2", examples=["en"])
+    language_code: str | None = Field(
+        None,
+        min_length=2,
+        max_length=2,
+        description="Language ISO2, any case; a language the channel lacks, or none, is the channel default",
+        examples=["en"],
+    )
     country_code: str | None = Field(None, min_length=2, max_length=2, description="Country ISO2", examples=["PL"])
 
 
@@ -101,6 +107,16 @@ class ItemsPatchRequest(BaseModel):
     """PATCH carts/{id}/items/ — update cart items."""
 
     items: list[ItemInput] = Field(description="Full item list (replaces existing)")
+    language_code: str | None = Field(
+        None,
+        min_length=2,
+        max_length=2,
+        description=(
+            "Language ISO2, any case: a language of the channel becomes the cart's language in this write; "
+            "a language the channel lacks, or none, keeps the stored one"
+        ),
+        examples=["pl"],
+    )
 
 
 class AddressesPatchRequest(BaseModel):

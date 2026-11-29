@@ -282,6 +282,15 @@ class CartV2Response(BaseModel):
     cart_status: str = Field(description="Cart status", examples=["NEW"])
     validation_status: str = Field(description="Overall validation", examples=["valid"])
     currency: str | None = Field(None, description="Currency code", examples=["EUR"])
+    language_code: str | None = Field(
+        None,
+        description=(
+            "The cart's stored language (ISO2): it names the methods and items of the cart, "
+            "and the order and its e-mails take it. Set at creation, changed by `PATCH items/` with "
+            "`language_code`; a `?language=` of a read changes only what that read shows"
+        ),
+        examples=["en"],
+    )
 
     # Cart totals
     subtotal_gross: str = Field(
@@ -425,6 +434,7 @@ class CartV2Response(BaseModel):
                 else str(checkout_data.validation_status)
             ),
             currency=checkout_data.currency_code,
+            language_code=checkout_data.language_code,
             subtotal_gross=format_money(subtotal_gross),
             subtotal_net=format_money(subtotal_net),
             total_gross=format_money(total),

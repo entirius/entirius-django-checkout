@@ -61,7 +61,8 @@ def create_cart(
         addresses=None,
         payment_method=None,
         shipping_method=None,
-        language_code=language_code,
+        # A language the channel lacks is not stored: process_cart falls back to the channel default.
+        language_code=supported_language(channel, language_code),
         currency_code=currency_code,
         country_code=country_code,
         custom_order_id=None,
@@ -79,6 +80,35 @@ def create_cart(
     record = Cart.create(processed_data, channel, customer=customer)
     record.save()
     return record, messages
+
+
+def _channel_languages(channel: Channel) -> set[str]:
+    """ISO2 codes, lower case, of the channel's languages; the default is always one of them."""
+    codes = {language.iso2.lower() for language in channel.languages.all()}
+    codes.add(channel.default_language.iso2.lower())
+    return codes
+
+
+def supported_language(channel: Channel, requested: str | None) -> str | None:
+    """``requested`` in lower case when the channel has that language, else ``None`` (the caller falls back)."""
+    if not requested:
+        return None
+    code = requested.lower()
+    return code if code in _channel_languages(channel) else None
+
+
+def display_language(record: Cart, requested: str | None) -> str:
+    """The language a read shows the cart in: the requested one, else the stored one, else the channel default.
+
+    Display only: the stored language changes through ``patch_items`` alone.
+    """
+    channel = record.channel
+    stored = (record.cart_body or {}).get("language_code")
+    return (
+        supported_language(channel, requested)
+        or supported_language(channel, stored)
+        or channel.default_language.iso2.lower()
+    )
 
 
 def _owned_carts(channel: Channel, cart_id: str, customer) -> QuerySet[Cart]:
@@ -304,7 +334,7 @@ def refresh_cart_body(cart: Cart) -> Cart:
     return refreshed
 
 
-def recompute_checkout_data(cart: Cart) -> CheckoutData:
+def recompute_checkout_data(cart: Cart, language_code: str | None = None) -> CheckoutData:
     """Re-run ``process_cart`` on a persisted cart and return fresh data WITHOUT saving.
 
     Read-only counterpart to :func:`refresh_cart_body`, for GET endpoints that
@@ -316,11 +346,17 @@ def recompute_checkout_data(cart: Cart) -> CheckoutData:
     gated behind ``is_order_creation``/``declarative_payment_method``, which
     this call does not set).
 
+    ``language_code`` names the methods and items in another language for this read; the result keeps the stored
+    language, as nothing is saved.
+
     Raises whatever ``process_cart`` raises — the caller decides on fallback.
     """
     checkout_data = _load_checkout_data(cart)
-    body = _rebuild_cart_request(checkout_data)
+    overrides = {"language_code": language_code} if language_code else {}
+    body = _rebuild_cart_request(checkout_data, **overrides)
     processed_data, _messages = process_cart(cart.channel, body, checkout_data, cart=cart)
+    if language_code:
+        processed_data.language_code = checkout_data.language_code  # a read never changes the stored language
     return processed_data
 
 
@@ -331,7 +367,7 @@ def _rebuild_cart_request(checkout_data: CheckoutData, **overrides) -> CartReque
         addresses=overrides.get("addresses", checkout_data.addresses),
         payment_method=overrides.get("payment_method", checkout_data.payment_method),
         shipping_method=overrides.get("shipping_method", checkout_data.shipping_method),
-        language_code=checkout_data.language_code,
+        language_code=overrides.get("language_code", checkout_data.language_code),
         currency_code=checkout_data.currency_code,
         country_code=checkout_data.country_code,
         custom_order_id=checkout_data.custom_order_id,
@@ -352,8 +388,12 @@ def patch_items(
     items: list[dict],
     customer=None,
     geo_country: str | None = None,
+    language_code: str | None = None,
 ) -> tuple[Cart, list]:
-    """Update cart items. Other sections preserved from existing data."""
+    """Update cart items, and the cart's language when ``language_code`` is one of the channel's.
+
+    Other sections preserved from existing data; a language the channel lacks keeps the stored one.
+    """
     record = get_cart(channel, cart_id, customer)
     checkout_data = _load_checkout_data(record)
 
@@ -372,7 +412,10 @@ def patch_items(
     if checkout_data.cart and checkout_data.cart.discounts:
         cart_data.discounts = checkout_data.cart.discounts
 
-    body = _rebuild_cart_request(checkout_data, cart=cart_data)
+    overrides = {"cart": cart_data}
+    if language := supported_language(channel, language_code):
+        overrides["language_code"] = language
+    body = _rebuild_cart_request(checkout_data, **overrides)
     return _process_and_save(channel, body, record, checkout_data, customer, geo_country)
 
 

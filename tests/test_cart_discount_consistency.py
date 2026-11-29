@@ -37,7 +37,7 @@ def cart(channel):
 def test_fresh_builder_recomputes(cart):
     with patch.object(cart_service, "recompute_checkout_data", wraps=cart_service.recompute_checkout_data) as spy:
         build_v2_cart_response_fresh(cart)
-    spy.assert_called_once_with(cart)
+    spy.assert_called_once_with(cart, language_code=None)
 
 
 def test_fresh_builder_does_not_persist(cart):
