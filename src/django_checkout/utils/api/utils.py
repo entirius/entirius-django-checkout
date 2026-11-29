@@ -63,6 +63,17 @@ def resolve_language(channel: "Channel", params: dict) -> str:
         return lang
 
 
+def two_letter_language(value: str | None) -> str | None:
+    """``value`` in lower case when it has the shape of an ISO2 code (two ASCII letters), else ``None``.
+
+    A shape check only (v1 ``?lang=``): it never checks the channel's languages, so the value can still name a
+    language outside them.
+    """
+    if value and len(value) == 2 and value.isascii() and value.isalpha():
+        return value.lower()
+    return None
+
+
 def resolve_currency(channel: "Channel", params: dict) -> str:
     curr = params.get("currency", None)
     checkout_curr = params.get("checkout_currency", None)

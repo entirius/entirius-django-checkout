@@ -4,6 +4,14 @@
 
 ### Added
 
+- v2 cart: every cart response states the cart's stored language as `language_code`. `PATCH carts/{id}/items/`
+  takes an optional `language_code`: a language of the channel becomes the cart's language in the same write, and
+  the method names, cart messages, the order and its e-mails follow it; discount codes, addresses, selected methods,
+  the delivery point and the comment stay. Without it, or with a language the channel lacks, the stored language
+  stays. `GET carts/{id}/` and `carts/latest/` take `?language=` for the names they show, as the method lists do.
+- v2 `PATCH carts/{id}/items/` takes `language_code` alone (`items` left out): the stored lines stay as they are and
+  the cart is recalculated in the new language. A body with neither is the 400 of a missing `items`, as before.
+- Django admin: the checkout channel's `languages` can be edited.
 - Order confirmation and cancellation e-mails (extra `email`, `entirius-django-email`; the order e-mail services
   ship in email 4.4.0, the pin follows once it is on PyPI). One confirmation per purchase, at placement for offline
   payments and at the first `confirmed` transition for online gateways, one listing every part of a split purchase;
@@ -43,6 +51,18 @@
 
 ### Fixed
 
+- Client-visible: v2 cart method lists (`GET carts/{id}/shipping-methods/`, `payment-methods/`) answer in the
+  `?language=` the storefront sends when the channel has that language, else in the cart's stored language; before
+  they ignored it and always used the language the cart was created with. A visitor reading the shop in another
+  language than the channel default, or switching language with a cart, now gets the method names of their language.
+- Client-visible: v2 `POST carts/` no longer stores a `language_code` the channel lacks: such a cart falls back to the
+  channel default. Before it was stored as sent, its method lists named no method (`name: null`) and the order took
+  it. A cart stored that way reads and lists its methods in the channel default, and its next v2 write stores the
+  default. Upgrade: every language a v2 storefront serves must be in the checkout channel's `languages` (the default
+  language always counts); otherwise its carts answer in the channel default.
+- v1 cart method lists: a `?lang=` that is not two letters counts as a missing one (the cart's language, else the
+  channel default) instead of going into the name lookup as sent; a two-letter `?lang=` works as before, whether
+  or not the channel lists it, and is read in any case.
 - Client-visible: an order whose payment entry the cart's revalidation refuses (a code no method of the channel has,
   or a method no longer offered to the cart) is refused: v2 `POST orders/` answers 409 `PAYMENT_OPTION_NOT_SELECTED`
   (v1 403 with the same status) and nothing is ordered. It answered 500 (v2) or a generic 403 (v1).

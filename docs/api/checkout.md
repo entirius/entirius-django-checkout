@@ -1924,7 +1924,9 @@ Sub-resource PATCH pattern. Each PATCH sends one concern, returns full cart.
 | PATCH | `/api/checkout/v2/{channel}/carts/{id}/items/` | Update items |
 | PATCH | `/api/checkout/v2/{channel}/carts/{id}/addresses/` | Set addresses |
 | PATCH | `/api/checkout/v2/{channel}/carts/{id}/discounts/` | Apply discount codes |
+| GET | `/api/checkout/v2/{channel}/carts/{id}/shipping-methods/` | Available shipping |
 | PATCH | `/api/checkout/v2/{channel}/carts/{id}/shipping/` | Select shipping |
+| GET | `/api/checkout/v2/{channel}/carts/{id}/payment-methods/` | Available payment |
 | PATCH | `/api/checkout/v2/{channel}/carts/{id}/payment/` | Select payment |
 | POST | `/api/checkout/v2/{channel}/orders/` | Create order |
 | GET | `/api/checkout/v2/{channel}/orders/` | List orders |
@@ -1945,6 +1947,39 @@ The target must be one the payment step accepts, or the PATCH answers 400 (`VALI
 gateway as it is, any other goes through the payment bridge and needs its scheme in
 `PAYMENT_REDIRECT_BRIDGE_TARGET_SCHEMES` and, for http/https, its host in `PAYMENT_REDIRECT_ALLOWED_HOSTS`. v1
 checks the same rule only when the order starts the payment.
+
+### v2 cart language
+
+A cart has one language, stored with it: it names the shipping and payment methods and the items of the cart, the
+cart messages use it, and the order placed from the cart and the order's e-mails take it. Every v2 cart response
+states it as `language_code`. A language counts when it is one of the channel's `languages` or its
+`default_language`, in any case (`PL` is `pl`); a language the channel lacks is never stored or queried, it falls
+back as below, and never answers an error. Every language a v2 storefront serves must therefore be in the checkout
+channel's `languages` (Django admin, checkout channel); otherwise its carts answer in the channel default.
+
+| Where | Sent | A language of the channel | Absent, or one the channel lacks |
+|---|---|---|---|
+| `POST carts/` | `language_code` in the body | stored | the channel's default is stored |
+| `PATCH carts/{id}/items/` | `language_code` in the body | becomes the cart's language in this write | the stored language stays |
+| `GET carts/{id}/`, `carts/latest/`, `carts/{id}/shipping-methods/`, `carts/{id}/payment-methods/` | `?language=` | names this answer, nothing is stored | the stored language names it |
+
+To switch language the storefront sends `PATCH carts/{id}/items/` with `{"language_code": "pl"}` alone: the stored
+lines stay exactly as they are (lines, quantities, gift lines) and the cart is recalculated in the new language in
+that one write. With `items` as well, the lines are replaced as on any items write. A body with neither `items` nor
+`language_code` (or both `null`) is the 400 of a missing `items` (`VALIDATION_ERROR`, `field: "items"`), and a
+`language_code` that is not two characters long is a 400 on both writes. A language change changes nothing else:
+discount codes, addresses, the selected shipping method and its delivery point, the selected payment method and the
+comment stay.
+
+The other writes (`PATCH addresses/`, `discounts/`, `shipping/`, `payment/`, `POST merge/`) take no `?language=`:
+they answer in the cart's stored language. A client that shows another language changes the stored one with the
+items PATCH first. Merging a guest cart at login keeps the customer cart's language; the guest cart's is dropped
+with it.
+
+A cart stored with a language the channel lacks (possible before this check) still states it as `language_code`,
+but its reads and method lists name in the channel default, and its next write stores the default, so an order
+placed after it carries a language of the channel. The admin API is unchanged. v1 keeps `?lang=` as it was, any
+language included, and checks only its shape: a value that is not two letters counts as a missing `lang`.
 
 ### v2 cart warnings (`_errors`)
 

@@ -2,7 +2,8 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, ValidationInfo, field_validator
+from pydantic_core import PydanticCustomError
 
 from django_checkout import settings as checkout_settings
 from django_checkout.domain.payment_redirect_target import is_allowed_continue_url
@@ -93,14 +94,45 @@ class CartCreateRequest(BaseModel):
 
     items: list[ItemInput] = Field(description="Initial cart items")
     currency_code: str = Field(min_length=3, max_length=3, description="Currency ISO code", examples=["EUR"])
-    language_code: str | None = Field(None, min_length=2, max_length=2, description="Language ISO2", examples=["en"])
+    language_code: str | None = Field(
+        None,
+        min_length=2,
+        max_length=2,
+        description="Language ISO2, any case; a language the channel lacks, or none, is the channel default",
+        examples=["en"],
+    )
     country_code: str | None = Field(None, min_length=2, max_length=2, description="Country ISO2", examples=["PL"])
 
 
 class ItemsPatchRequest(BaseModel):
-    """PATCH carts/{id}/items/ — update cart items."""
+    """PATCH carts/{id}/items/ — update cart items, the cart's language, or both."""
 
-    items: list[ItemInput] = Field(description="Full item list (replaces existing)")
+    language_code: str | None = Field(
+        None,
+        min_length=2,
+        max_length=2,
+        description=(
+            "Language ISO2, any case: a language of the channel becomes the cart's language in this write; "
+            "a language the channel lacks, or none, keeps the stored one"
+        ),
+        examples=["pl"],
+    )
+    items: list[ItemInput] | None = Field(
+        None,
+        validate_default=True,
+        description=(
+            "Full item list (replaces existing). Required unless `language_code` is sent: without it the stored "
+            "lines stay as they are"
+        ),
+    )
+
+    @field_validator("items")
+    @classmethod
+    def _items_or_language(cls, items: list[ItemInput] | None, info: ValidationInfo) -> list[ItemInput] | None:
+        # language_code is declared first, so it is validated (and in info.data) by now.
+        if items is None and info.data.get("language_code") is None:
+            raise PydanticCustomError("missing", "Field required")
+        return items
 
 
 class AddressesPatchRequest(BaseModel):

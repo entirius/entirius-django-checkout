@@ -133,6 +133,8 @@ class ChannelAdmin(admin.ModelAdmin):
         "order_pretty_id_prefix",
     ]
     search_fields = ["idx", "label"]
+    # The languages a v2 cart accepts (the default always counts): every language a storefront serves belongs here.
+    filter_horizontal = ["languages"]
     fieldsets = (
         (
             None,
@@ -141,6 +143,7 @@ class ChannelAdmin(admin.ModelAdmin):
                     "idx",
                     "label",
                     "default_language",
+                    "languages",
                     "default_currency",
                     "default_country",
                     "min_order_price",
