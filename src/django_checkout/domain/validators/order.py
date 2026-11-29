@@ -5,6 +5,8 @@
 from django_utils.api.exceptions import Forbidden
 from django_utils.api.responses import ErrorInfo
 
+from django_checkout.enums import ItemStatus
+
 VOUCHER_ON_SPLIT_ORDER = "voucher_not_supported_on_split_order"
 # Shipping method types that deliver to a pickup point (django_deliverypoints), not to the shipping address.
 POINT_METHOD_TYPES = ("inpost", "pickup_point")
@@ -58,6 +60,12 @@ def refuse_voucher_on_split_order(messages: list) -> None:
         raise CartNotReady(message=refusal.message, status=VOUCHER_ON_SPLIT_ORDER.upper(), data=refusal.extra)
 
 
+def refused_payment_entries(payment_method) -> list:
+    """The payment entries the cart's processing refused: a code that is gone or not offered to this cart."""
+    entries = payment_method if isinstance(payment_method, list) else [payment_method]
+    return [entry for entry in entries if str(getattr(entry, "status", ItemStatus.VALID)) != ItemStatus.VALID]
+
+
 class OrderValidation:
     @staticmethod
     def validate(cart, processed_data, *args, **kwargs):
@@ -81,6 +89,10 @@ class OrderValidation:
             flag = True
             status = "PAYMENT_OPTION_NOT_SELECTED"
             message = f"There is no payment method in this cart {cart}"
+        elif refused_payment_entries(processed_data.payment_method):
+            flag = True
+            status = "PAYMENT_OPTION_NOT_SELECTED"
+            message = f"A payment method of this cart {cart} is not available"
 
         if processed_data.shipping_method is None:
             flag = True
