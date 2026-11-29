@@ -167,5 +167,5 @@ CHECKOUT_ORDER_CONFIRMATION_EMAIL = getattr(settings, "CHECKOUT_ORDER_CONFIRMATI
 CHECKOUT_ORDER_CANCELED_EMAIL = getattr(settings, "CHECKOUT_ORDER_CANCELED_EMAIL", True)
 
 # TEST GATEWAY: the payment provider `test_gateway` (an online gateway that never calls outside) exists only when this
-# is True; never in ENVIRONMENT "production", whatever it says. Test stacks only (docs/api/test-gateway.md).
+# is True and ENVIRONMENT is "development", "local" or "test". Test stacks only (docs/api/test-gateway.md).
 CHECKOUT_TEST_GATEWAY = getattr(settings, "CHECKOUT_TEST_GATEWAY", False)
