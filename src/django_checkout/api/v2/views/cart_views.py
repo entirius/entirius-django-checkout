@@ -147,7 +147,8 @@ class CartItemsView(CheckoutChannelMixin, APIView):
         description=(
             "Replace cart items. Preserves addresses, shipping, payment, discounts. With `language_code` (a language "
             "of the channel) the cart takes that language in the same write: names, messages, later the order and its "
-            "e-mails follow it."
+            "e-mails follow it. A body with `language_code` alone keeps the lines as they are; a body with neither "
+            "`items` nor `language_code` is a 400."
         ),
         tags=["Checkout Cart"],
         request=ItemsPatchRequest,
@@ -167,7 +168,7 @@ class CartItemsView(CheckoutChannelMixin, APIView):
             record, messages = cart_service.patch_items(
                 channel=channel,
                 cart_id=cart_id,
-                items=[item.model_dump() for item in body.items],
+                items=None if body.items is None else [item.model_dump() for item in body.items],
                 customer=customer,
                 geo_country=geo_country,
                 language_code=body.language_code,

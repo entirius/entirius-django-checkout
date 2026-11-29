@@ -77,13 +77,13 @@ def build_v2_cart_response_fresh(record: Cart, language: str | None = None) -> d
     snapshot — a read must not 500 because of discount processing.
 
     ``language`` (a ``?language=`` of the read) names the methods and items for this response only, when the
-    channel has it (otherwise the stored language names them); the response still states the stored
-    ``language_code``.
+    channel has it; otherwise the stored language names them, or the channel default for a stored language the
+    channel lacks. The response still states the stored ``language_code``.
     """
     from django_checkout.services import cart_service
 
     try:
-        shown = cart_service.supported_language(record.channel, language)
+        shown = cart_service.display_language(record, language)
         processed = cart_service.recompute_checkout_data(record, language_code=shown)
         record.cart_body = sanitize(asdict(processed))
     except Exception:

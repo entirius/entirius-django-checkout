@@ -97,18 +97,18 @@ def supported_language(channel: Channel, requested: str | None) -> str | None:
     return code if code in _channel_languages(channel) else None
 
 
+def _cart_language(channel: Channel, stored: str | None) -> str:
+    """The stored language when the channel has it, else the channel default (a cart stored before the check)."""
+    return supported_language(channel, stored) or channel.default_language.iso2.lower()
+
+
 def display_language(record: Cart, requested: str | None) -> str:
     """The language a read shows the cart in: the requested one, else the stored one, else the channel default.
 
     Display only: the stored language changes through ``patch_items`` alone.
     """
-    channel = record.channel
     stored = (record.cart_body or {}).get("language_code")
-    return (
-        supported_language(channel, requested)
-        or supported_language(channel, stored)
-        or channel.default_language.iso2.lower()
-    )
+    return supported_language(record.channel, requested) or _cart_language(record.channel, stored)
 
 
 def _owned_carts(channel: Channel, cart_id: str, customer) -> QuerySet[Cart]:
@@ -346,28 +346,35 @@ def recompute_checkout_data(cart: Cart, language_code: str | None = None) -> Che
     gated behind ``is_order_creation``/``declarative_payment_method``, which
     this call does not set).
 
-    ``language_code`` names the methods and items in another language for this read; the result keeps the stored
-    language, as nothing is saved.
+    ``language_code`` names the methods and items in another language for this read (none: the stored language,
+    or the channel default when the channel lacks it); the result keeps the stored language, as nothing is saved.
 
     Raises whatever ``process_cart`` raises — the caller decides on fallback.
     """
     checkout_data = _load_checkout_data(cart)
     overrides = {"language_code": language_code} if language_code else {}
-    body = _rebuild_cart_request(checkout_data, **overrides)
+    body = _rebuild_cart_request(checkout_data, channel=cart.channel, **overrides)
     processed_data, _messages = process_cart(cart.channel, body, checkout_data, cart=cart)
-    if language_code:
-        processed_data.language_code = checkout_data.language_code  # a read never changes the stored language
+    # A read never changes the stored language, even one the channel lacks (the next write repairs that).
+    processed_data.language_code = checkout_data.language_code or processed_data.language_code
     return processed_data
 
 
-def _rebuild_cart_request(checkout_data: CheckoutData, **overrides) -> CartRequest:
-    """Build CartRequest from existing CheckoutData, overriding specific fields."""
+def _rebuild_cart_request(checkout_data: CheckoutData, channel: Channel | None = None, **overrides) -> CartRequest:
+    """Build CartRequest from existing CheckoutData, overriding specific fields.
+
+    With ``channel`` (the v2 writes) a stored language the channel lacks becomes the channel default, so the write
+    repairs a cart stored before the check. ``refresh_cart_body`` passes none: v1 carts keep the language they sent.
+    """
+    language_code = overrides.get("language_code", checkout_data.language_code)
+    if channel is not None:
+        language_code = _cart_language(channel, language_code)
     return CartRequest(
         cart=overrides.get("cart", checkout_data.cart),
         addresses=overrides.get("addresses", checkout_data.addresses),
         payment_method=overrides.get("payment_method", checkout_data.payment_method),
         shipping_method=overrides.get("shipping_method", checkout_data.shipping_method),
-        language_code=overrides.get("language_code", checkout_data.language_code),
+        language_code=language_code,
         currency_code=checkout_data.currency_code,
         country_code=checkout_data.country_code,
         custom_order_id=checkout_data.custom_order_id,
@@ -382,21 +389,8 @@ def _rebuild_cart_request(checkout_data: CheckoutData, **overrides) -> CartReque
     )
 
 
-def patch_items(
-    channel: Channel,
-    cart_id: str,
-    items: list[dict],
-    customer=None,
-    geo_country: str | None = None,
-    language_code: str | None = None,
-) -> tuple[Cart, list]:
-    """Update cart items, and the cart's language when ``language_code`` is one of the channel's.
-
-    Other sections preserved from existing data; a language the channel lacks keeps the stored one.
-    """
-    record = get_cart(channel, cart_id, customer)
-    checkout_data = _load_checkout_data(record)
-
+def _replacement_cart(checkout_data: CheckoutData, items: list[dict]) -> CartData:
+    """The cart of an items write: the new lines, the stored discount codes."""
     cart_data = CartData.factory()
     for item_dict in items:
         cart_data.items.append(
@@ -411,11 +405,29 @@ def patch_items(
         )
     if checkout_data.cart and checkout_data.cart.discounts:
         cart_data.discounts = checkout_data.cart.discounts
+    return cart_data
 
-    overrides = {"cart": cart_data}
+
+def patch_items(
+    channel: Channel,
+    cart_id: str,
+    items: list[dict] | None,
+    customer=None,
+    geo_country: str | None = None,
+    language_code: str | None = None,
+) -> tuple[Cart, list]:
+    """Update cart items, and the cart's language when ``language_code`` is one of the channel's.
+
+    ``items`` ``None`` keeps the stored lines as they are (a language change alone). Other sections preserved from
+    existing data; a language the channel lacks keeps the stored one.
+    """
+    record = get_cart(channel, cart_id, customer)
+    checkout_data = _load_checkout_data(record)
+
+    overrides = {} if items is None else {"cart": _replacement_cart(checkout_data, items)}
     if language := supported_language(channel, language_code):
         overrides["language_code"] = language
-    body = _rebuild_cart_request(checkout_data, **overrides)
+    body = _rebuild_cart_request(checkout_data, channel=channel, **overrides)
     return _process_and_save(channel, body, record, checkout_data, customer, geo_country)
 
 
@@ -437,7 +449,7 @@ def patch_addresses(
         validation_status=None,
     )
 
-    body = _rebuild_cart_request(checkout_data, addresses=addresses)
+    body = _rebuild_cart_request(checkout_data, channel=channel, addresses=addresses)
     return _process_and_save(channel, body, record, checkout_data, customer, geo_country)
 
 
@@ -469,7 +481,7 @@ def patch_discounts(
     cart_data = checkout_data.cart
     cart_data.discounts = discounts
 
-    body = _rebuild_cart_request(checkout_data, cart=cart_data)
+    body = _rebuild_cart_request(checkout_data, channel=channel, cart=cart_data)
     return _process_and_save(channel, body, record, checkout_data, customer, geo_country)
 
 
@@ -487,7 +499,7 @@ def patch_shipping(
 
     shipping = ShippingData(code=code, name=None, country_code=None, delivery_point=delivery_point)
 
-    body = _rebuild_cart_request(checkout_data, shipping_method=shipping)
+    body = _rebuild_cart_request(checkout_data, channel=channel, shipping_method=shipping)
     return _process_and_save(channel, body, record, checkout_data, customer, geo_country)
 
 
@@ -519,7 +531,7 @@ def patch_payment(
         pay_code=pay_code,
     )
 
-    body = _rebuild_cart_request(checkout_data, payment_method=payment)
+    body = _rebuild_cart_request(checkout_data, channel=channel, payment_method=payment)
     return _process_and_save(channel, body, record, checkout_data, customer, geo_country)
 
 
