@@ -14,6 +14,8 @@ currencies into a clash is refused (``code_clashes``); a clash already stored ke
 Raises:
     DiscountObjectNotFound — resource missing or outside the channel (view -> 404).
     DiscountCodeClash — a ValueError naming the request field of the clashing code (view -> 400 on that field).
+    AutomaticGiftRule — a gift modifier with automatic_applications, never offered to a shopper (view -> 400 on
+        the field the request set; ``gift_rules``).
     InvalidDiscountInput — invalid modifier/target/inclusion value or bulk action (view -> 400).
 
 The not-found and invalid-input refusals are ``ClientError``s (still ``ObjectDoesNotExist`` / ``ValueError`` for
@@ -52,6 +54,7 @@ from django_checkout.schemas.requests.discount import (
 )
 from django_checkout.services.code_clashes import Scope, refuse_clash, refuse_scope_change
 from django_checkout.services.exceptions import DiscountObjectNotFound, InvalidDiscountInput
+from django_checkout.services.gift_rules import not_offerable_reason, refuse_automatic_gift
 
 logger = logging.getLogger("checkout.discount_service")
 
@@ -213,6 +216,7 @@ def _order_rules(qs: QuerySet, ordering: str | None) -> QuerySet:
 @transaction.atomic
 def create_rule(channel: Channel, data: DiscountRuleCreateInput) -> DiscountRuleCode:
     _validate_enums(modifier=data.modifier, target=data.target)
+    refuse_automatic_gift(data.modifier, data.automatic_applications)
     rule = DiscountRuleCode()
     _apply_scalars(rule, data, _RULE_SCALARS, partial=False)
     rule.save()
@@ -229,6 +233,7 @@ def update_rule(channel: Channel, rule_id: int, data: DiscountRuleUpdateInput) -
     rule = _get_rule(channel, rule_id)
     before = Scope.of(rule)
     _apply_scalars(rule, data, _RULE_SCALARS, partial=True)
+    _refuse_automatic_gift_update(rule, data)
     rule.save()
     provided = data.model_fields_set
     if "channels" in provided:
@@ -241,6 +246,14 @@ def update_rule(channel: Channel, rule_id: int, data: DiscountRuleUpdateInput) -
     field = "currencies" if after.currencies != before.currencies else "channels"
     refuse_scope_change(rule, before, after, field=field)
     return _get_rule(channel, rule.pk)
+
+
+def _refuse_automatic_gift_update(rule: DiscountRuleCode, data: DiscountRuleUpdateInput) -> None:
+    """Only an update that sets the modifier or the automatic flag is checked: a stored rule keeps its other edits."""
+    if not {"modifier", "automatic_applications"} & data.model_fields_set:
+        return
+    field = "automatic_applications" if data.automatic_applications else "modifier"
+    refuse_automatic_gift(rule.modifier, rule.automatic_applications, field=field)
 
 
 def get_discount_meta() -> dict:
@@ -556,6 +569,7 @@ def serialize_customer_filter(filter_obj: DiscountCustomerModeOfAction) -> dict:
 
 
 def serialize_rule_list_item(rule: DiscountRuleCode) -> dict:
+    code_count = rule.code_count_anno if hasattr(rule, "code_count_anno") else rule.codes.count()
     return {
         "id": rule.pk,
         "name": rule.name,
@@ -568,12 +582,14 @@ def serialize_rule_list_item(rule: DiscountRuleCode) -> dict:
         "free_shipping": rule.free_shipping,
         "free_order": rule.free_order,
         "channels": [c.idx for c in rule.channels.all()],
-        "code_count": rule.code_count_anno if hasattr(rule, "code_count_anno") else rule.codes.count(),
+        "code_count": code_count,
+        "not_offerable_reason": not_offerable_reason(rule, code_count),
         "created_at": rule.created_at,
     }
 
 
 def serialize_rule_detail(rule: DiscountRuleCode) -> dict:
+    code_count = rule.codes.count()
     return {
         "id": rule.pk,
         "name": rule.name,
@@ -594,7 +610,8 @@ def serialize_rule_detail(rule: DiscountRuleCode) -> dict:
         "channels": [c.idx for c in rule.channels.all()],
         "currencies": [c.iso3 for c in rule.currencies.all()],
         "created_at": rule.created_at,
-        "code_count": rule.codes.count(),
+        "code_count": code_count,
+        "not_offerable_reason": not_offerable_reason(rule, code_count),
         "product_filters": [serialize_product_filter(f) for f in rule.discount_mode_of_actions_rule.all()],
         "threshold_filters": [serialize_product_filter(f) for f in rule.threshold_filters.all()],
         "customer_filters": [serialize_customer_filter(f) for f in rule.discount_customer_mode_of_actions_rule.all()],

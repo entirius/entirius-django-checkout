@@ -58,6 +58,7 @@ from django_checkout.schemas.responses.discount import (
 from django_checkout.services import discount_service
 from django_checkout.services.code_clashes import DiscountCodeClash
 from django_checkout.services.exceptions import DiscountObjectNotFound, InvalidDiscountInput
+from django_checkout.services.gift_rules import AutomaticGiftRule
 
 _TAG = "Checkout Admin"
 
@@ -79,6 +80,11 @@ def _not_found(refusal: DiscountObjectNotFound) -> Response:
 def _clash_error(exc: DiscountCodeClash) -> DRFValidationError:
     """400 on the request field of the clashing code; the v2 handler reports it with issue ``UNIQUE``."""
     return DRFValidationError({exc.field: [exc.client_message]}, code="unique")
+
+
+def _field_error(exc: AutomaticGiftRule) -> DRFValidationError:
+    """400 on the request field the refusal names; the v2 handler reports it with issue ``INVALID``."""
+    return DRFValidationError({exc.field: [exc.client_message]})
 
 
 def _read(schema_cls, request):
@@ -171,7 +177,11 @@ class AdminDiscountRuleListView(_AdminView):
 
     @extend_schema(
         summary="Create discount rule",
-        description="Create a rule. The URL channel is always added to the rule's channels. Optional nested codes.",
+        description=(
+            "Create a rule. The URL channel is always added to the rule's channels. Optional nested codes. "
+            "A gift modifier (gratis_stepped, gratis_by_sku_in_cart) with automatic_applications is refused (400 on "
+            "automatic_applications): a gift is offered only through its codes."
+        ),
         tags=[_TAG],
         request=DiscountRuleCreateInput,
         responses={201: DiscountRuleDetailResponse},
@@ -182,6 +192,8 @@ class AdminDiscountRuleListView(_AdminView):
             rule = discount_service.create_rule(self.get_channel(), data)
         except DiscountCodeClash as exc:
             raise _clash_error(exc) from exc
+        except AutomaticGiftRule as exc:
+            raise _field_error(exc) from exc
         except InvalidDiscountInput as exc:
             return _bad_request(exc)
         return Response(discount_service.serialize_rule_detail(rule), status=201)
@@ -226,7 +238,11 @@ class AdminDiscountRuleDetailView(_AdminView):
 
     @extend_schema(
         summary="Update discount rule",
-        description="Partial update. Only provided fields change. Manage codes via the codes sub-resource.",
+        description=(
+            "Partial update. Only provided fields change. Manage codes via the codes sub-resource. An update that "
+            "sets modifier or automatic_applications into a gift modifier with automatic_applications is refused "
+            "(400 on automatic_applications, or on modifier when only the modifier was sent)."
+        ),
         tags=[_TAG],
         request=DiscountRuleUpdateInput,
         responses={200: DiscountRuleDetailResponse},
@@ -239,6 +255,8 @@ class AdminDiscountRuleDetailView(_AdminView):
             return _not_found(exc)
         except DiscountCodeClash as exc:
             raise _clash_error(exc) from exc
+        except AutomaticGiftRule as exc:
+            raise _field_error(exc) from exc
         except InvalidDiscountInput as exc:
             return _bad_request(exc)
         return Response(discount_service.serialize_rule_detail(rule))

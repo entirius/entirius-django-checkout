@@ -4,6 +4,11 @@
 
 ### Added
 
+- Admin API: `not_offerable_reason` in the discount rule list and detail (read-only): `gift_without_code` for a
+  gift rule (`gratis_stepped`, `gratis_by_sku_in_cart`) without a code, `automatic_gift` for an automatic gift rule
+  stored before the admin refused it, `null` otherwise. Such a rule shows as active and is never offered to a shopper:
+  a gift is offered only through its codes. System check `django_checkout.W004` (`entirius_config`, shown by munin;
+  `manage.py check --database default`) lists the active gift rules stored either way, per channel.
 - v2 cart: every cart response states the cart's stored language as `language_code`. `PATCH carts/{id}/items/`
   takes an optional `language_code`: a language of the channel becomes the cart's language in the same write, and
   the method names, cart messages, the order and its e-mails follow it; discount codes, addresses, selected methods,
@@ -35,6 +40,13 @@
 
 ### Changed
 
+- Admin: a gift rule (`gratis_stepped`, `gratis_by_sku_in_cart`) with `automatic_applications` is refused, since the
+  cart never offers it. v2 `POST discount-rules/` answers 400 `VALIDATION_ERROR` on `automatic_applications`;
+  `PATCH discount-rules/{id}/` that sets `modifier` or `automatic_applications` into that combination answers 400 on
+  `automatic_applications` (or on `modifier` when the request does not set the flag) and changes nothing; the Django
+  admin rule form shows the error on the field; `import-discount-rules` skips the row with a warning. A rule stored
+  that way keeps its other edits. Gift rules without a code are still accepted (codes are added after the rule) and
+  reported instead. `docs/api/discounts.md#a-gift-rule-needs-a-code`.
 - Client-visible: v2 cart changes follow the ownership rule of cart reads. `PATCH carts/{id}/items/`, `addresses/`,
   `discounts/`, `shipping/`, `payment/`, `DELETE carts/{id}/` and the target of `POST carts/{id}/merge/` reach a
   customer's cart only with that customer's JWT, a guest cart with its id as before; any other caller gets 404, as
