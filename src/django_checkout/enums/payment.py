@@ -27,6 +27,8 @@ class PaymentProvider(TextChoices):
     AUTOPAY = "autopay", _("Autopay")
     STRIPE = "stripe", _("Stripe")
     VOUCHER = "voucher", _("Voucher / Gift card")
+    # Test stacks only, moves no money; gated by CHECKOUT_TEST_GATEWAY (test_gateway_payment_provider.py).
+    TEST_GATEWAY = "test_gateway", _("TEST gateway - no payment, test stacks only")
 
     @staticmethod
     def requires_code():
@@ -77,5 +79,6 @@ ONLINE_GATEWAY_PROVIDERS = frozenset(
         PaymentProvider.PRZELEWY24,
         PaymentProvider.AUTOPAY,
         PaymentProvider.STRIPE,
+        PaymentProvider.TEST_GATEWAY,
     }
 )

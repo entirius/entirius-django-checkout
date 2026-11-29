@@ -102,9 +102,11 @@ def validate_payment_method(
 
         address_country = address.country_code.upper() if getattr(address, "country_code", None) else None or country
 
-        selected = PaymentMethod.objects.filter(
-            channel=channel, code=payment.code, countries__iso2=address_country
-        ).first()
+        selected = (
+            PaymentMethod.objects.usable()
+            .filter(channel=channel, code=payment.code, countries__iso2=address_country)
+            .first()
+        )
         msg = ""
         msgs = []
         if selected:

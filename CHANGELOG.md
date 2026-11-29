@@ -12,6 +12,14 @@
   Settings `CHECKOUT_ORDER_CONFIRMATION_EMAIL`, `CHECKOUT_ORDER_CANCELED_EMAIL` (both on).
 - Admin API: `mails` in the order detail, `POST …/orders/{uid}/mails/{kind}/resend/` (throttled per user).
 - Erasure blanks the recipient of the order's e-mails.
+- Payment provider `test_gateway` for test stacks: an online gateway for every rule of the module (the order
+  e-mails wait for the `confirmed` transition) that never calls outside. Placing an order leaves it `unpaid` with a
+  `pending` payment; staff confirm or cancel it through the admin order status and cancel endpoints. It marks
+  nothing paid and has no notification endpoint. Off by default: only `CHECKOUT_TEST_GATEWAY = True` turns it on, and
+  never where `ENVIRONMENT` is `"production"`. While off, a method with this provider is not listed for a cart, a
+  cart that names it is invalid, and resolving its provider raises `TestGatewayDisabled`. Before, an online payment
+  could not be placed without a call to a payment provider, so these flows could not be tested offline. Migration
+  `0086` (the provider's choices; no schema change). `docs/api/test-gateway.md`.
 
 ### Changed
 

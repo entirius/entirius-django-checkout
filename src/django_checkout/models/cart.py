@@ -333,7 +333,7 @@ class Cart(models.Model):
         ):
             result = PaymentMethod.objects.none()
         else:
-            result = PaymentMethod.objects.filter(
+            result = PaymentMethod.objects.usable().filter(
                 channel=self.channel,
                 countries__iso2=data.addresses.billing_address.country_code.upper(),
                 currencies__iso3=data.currency_code.upper(),
