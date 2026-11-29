@@ -2108,7 +2108,7 @@ confirmed order that is cancelled gets one cancellation e-mail. Both are sent by
 
 | E-mail | Sent when |
 |---|---|
-| Confirmation | at placement when the method that settles the order is not an online gateway (transfer, cash on delivery, cash, deferred payment, free order, or fully covered by a voucher); at the first `confirmed` transition for a gateway (PayU, PayPal, Paynow, Przelewy24, Autopay, Stripe). An abandoned online payment sends nothing |
+| Confirmation | at placement when the method that settles the order is not an online gateway (transfer, cash on delivery, cash, deferred payment, free order, or fully covered by a voucher); at the first `confirmed` transition for a gateway (PayU, PayPal, Paynow, Przelewy24, Autopay, Stripe, and the offline [test gateway](test-gateway.md) of test stacks). An abandoned online payment sends nothing |
 | Cancellation | at the transition to `canceled`, only when the purchase's confirmation is `sent` or `pending`; the refund note when the order was paid (status `confirmed`, `holded`, `in_progress` or `complete` before, and not cash on delivery) |
 
 A split purchase gets one confirmation listing every part with its own number, totals summed over the parts; its row

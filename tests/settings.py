@@ -23,6 +23,7 @@ TMP_DIR = "/tmp/checkout-test-tmp"
 
 # Required by django_checkout.bi at import time.
 BI_ENVIRONMENT = "test"
+ENVIRONMENT = "test"  # an environment the test gateway accepts (TEST_GATEWAY_ENVIRONMENTS)
 BI_BUSINESS_UNIT = "test"
 
 # Postgres required (JSONField lookups, cross-app FK to pim/accounts/regional squashes).

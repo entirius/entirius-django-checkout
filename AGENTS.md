@@ -105,7 +105,7 @@ sources), `vault` (card-on-file storage for PayU card payments), `returns` (retu
 | Data model | `docs/data-model.md` |
 | API surface (v1, v2), cart interfaces | `docs/api/checkout.md` |
 | API keys, errors, discounts, gratis | `docs/api/auth.md`, `docs/api/errors.md`, `docs/api/discounts.md`, `docs/api/gratis.md` |
-| Payment providers | `docs/api/payu.md`, `docs/api/paypal.md`, `docs/api/przelewy24.md` |
+| Payment providers | `docs/api/payu.md`, `docs/api/paypal.md`, `docs/api/przelewy24.md`, `docs/api/test-gateway.md` (offline, test stacks) |
 | Settings reference, soft integrations | `docs/configuration.md` |
 | Management commands | `docs/commands/README.md` |
 | Price fields of the cart | `docs/django_checkout_prices_info.md` |
@@ -148,6 +148,14 @@ toggles and defaults: `docs/configuration.md`.
 - PayPal notifications need `webhook_id` in the method's `additional_data` and are verified by PayPal's
   verify-webhook-signature postback (403 without the id, on a failed or unreachable check, or for a non-PayPal
   payment); `checks.py` reports PayPal methods that lack it as `django_checkout.W002`.
+- `test_gateway` (`domain/payment_provider/test_gateway_payment_provider.py`) is an online gateway that never calls
+  outside, for test stacks: on only with `CHECKOUT_TEST_GATEWAY is True` and `ENVIRONMENT` in
+  `TEST_GATEWAY_ENVIRONMENTS` (`development`, `local`, `test`; fail closed, `is_test_gateway_allowed`). The gate holds where methods are listed and accepted (`PaymentMethod.objects.usable()`
+  in `Cart.available_payment_methods` and `validate_payment_method`) and where the provider is resolved (its
+  `__init__` raises `TestGatewayDisabled`); `OrderValidation` refuses an order whose revalidated payment entry is
+  invalid (409 / 403 `PAYMENT_OPTION_NOT_SELECTED`), so a cart stored while it was on never reaches the provider.
+  `checks.py` W003 warns when the setting is on outside those environments. A new place that offers or accepts a method by query starts from
+  `usable()`. It never marks a payment paid and has no notification endpoint: keep it that way.
 - Gateway statuses go through `domain/payment_provider/notification_state.py` (`apply_payment_status` under
   `lock_payment_intent`): COMPLETE is final, CANCELLED yields only to COMPLETE, orders are confirmed / cancelled only
   while they await payment. BI finish tags are grouped on in reports: keep their wording (`describe`).

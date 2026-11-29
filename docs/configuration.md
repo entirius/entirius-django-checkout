@@ -34,6 +34,11 @@ the order's creation or status change and runs in the Celery task `django_checko
 `celery`); a retried send waits in the broker. `DEFAULT_THROTTLE_RATES["checkout_order_mail_resend"]` overrides the
 resend throttle (`30/hour`).
 
+Test gateway ([`docs/api/test-gateway.md`](api/test-gateway.md)): `CHECKOUT_TEST_GATEWAY` (False) turns on the
+payment provider `test_gateway`, an online gateway that never calls outside, for test stacks. Only `True` turns it on,
+and only where `ENVIRONMENT` is `"development"`, `"local"` or `"test"`; a deployment that names its environments
+differently cannot use it. On elsewhere, the system check `django_checkout.W003` warns.
+
 ## Soft integrations (optional extras)
 
 | Extra | Package | Used for |

@@ -165,3 +165,7 @@ MAX_DISCOUNT_CODES_PER_REQUEST = int(getattr(settings, "MAX_DISCOUNT_CODES_PER_R
 # ORDER E-MAILS (extra `email`): no beat, every send is triggered by an order transition.
 CHECKOUT_ORDER_CONFIRMATION_EMAIL = getattr(settings, "CHECKOUT_ORDER_CONFIRMATION_EMAIL", True)
 CHECKOUT_ORDER_CANCELED_EMAIL = getattr(settings, "CHECKOUT_ORDER_CANCELED_EMAIL", True)
+
+# TEST GATEWAY: the payment provider `test_gateway` (an online gateway that never calls outside) exists only when this
+# is True and ENVIRONMENT is "development", "local" or "test". Test stacks only (docs/api/test-gateway.md).
+CHECKOUT_TEST_GATEWAY = getattr(settings, "CHECKOUT_TEST_GATEWAY", False)

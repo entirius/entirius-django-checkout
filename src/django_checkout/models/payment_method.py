@@ -23,6 +23,10 @@ from django_checkout.domain.payment_provider import (
     VoucherPaymentProvider,
 )
 from django_checkout.domain.payment_provider.stripe_payment_provider import StripePaymentProvider
+from django_checkout.domain.payment_provider.test_gateway_payment_provider import (
+    TestGatewayPaymentProvider,
+    is_test_gateway_allowed,
+)
 from django_checkout.enums import FeeType, PaymentProvider
 from django_checkout.models.limited_products import LimitedProducts
 from django_checkout.models.linked_products import LinkedProducts
@@ -97,6 +101,12 @@ class PaymentMethodQuerySet(models.QuerySet):
 
         return self.filter(code__in=all_available_pm)
 
+    def usable(self):
+        """Every method but the test gateway while it is not allowed (``is_test_gateway_allowed``)."""
+        if is_test_gateway_allowed():
+            return self
+        return self.exclude(provider=PaymentProvider.TEST_GATEWAY)
+
     def get_only_by_customer_group(self, customer_group):
         if customer_group:
             # Zwróć wszystkie metody płatności bez grupy (customer_group=None)
@@ -110,6 +120,9 @@ class PaymentMethodQuerySet(models.QuerySet):
 class PaymentMethodManager(models.Manager):
     def get_queryset(self):
         return PaymentMethodQuerySet(self.model, using=self._db)
+
+    def usable(self):
+        return self.get_queryset().usable()
 
 
 class PaymentMethod(models.Model):
@@ -174,6 +187,8 @@ class PaymentMethod(models.Model):
             return StripePaymentProvider
         if self.provider == PaymentProvider.PAYU_BLIK:
             return PayUBlikPaymentProvider
+        if self.provider == PaymentProvider.TEST_GATEWAY:
+            return TestGatewayPaymentProvider
         if self.provider == PaymentProvider.VOUCHER:
             if VoucherPaymentProvider is None:
                 from django.core.exceptions import ImproperlyConfigured
