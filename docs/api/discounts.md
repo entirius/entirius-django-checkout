@@ -96,18 +96,27 @@ rules in this sense: nobody picks a product, and they may be automatic.
 | Path | Refused when | Answer |
 |---|---|---|
 | v2 admin `POST discount-rules/` | a gift modifier with `automatic_applications: true` | 400 `VALIDATION_ERROR`, `details[0]`: `field` `automatic_applications`, `issue` `INVALID`; nothing is created |
-| v2 admin `PATCH discount-rules/{id}/` | the request sets `modifier` or `automatic_applications` and the rule would be a gift rule with `automatic_applications` | 400 on `automatic_applications` when the request sets it to `true`, else on `modifier`; nothing changes |
-| Django admin, rule form | the same, when the form changes either field | form error on `automatic_applications` |
-| `import-discount-rules` (and the CSV import in the Django admin) | the row is a gift rule with `automatic_applications` | the row is skipped with a warning in the log |
+| v2 admin `PATCH discount-rules/{id}/` | the pair (`modifier`, `automatic_applications`) changes from its stored values into a gift modifier with `automatic_applications: true` | 400 on `automatic_applications` when the request switches the flag on, else on `modifier`; nothing changes |
+| Django admin, rule form | the same: the form changes either field and ends with that pair | form error on `automatic_applications` |
+| `import-discount-rules` (and the CSV import in the Django admin) | the row is a gift rule with `automatic_applications`, or a gift row whose `automatic_applications` is no boolean (`True`/`False`, `1`/`0`, `t`/`f`) | the row is skipped and counted with a warning in the log; other rows are read as before |
 
 The `description`: `A gift rule (gratis_stepped) is offered to shoppers only through its codes and never applies
 automatically; set automatic_applications to false and give the rule a code.` A rule stored that way before keeps
-its other edits (a `PATCH` that leaves both fields), so switching `automatic_applications` off fixes it in place.
+its other edits: the CMS sends the whole rule on every save, and a body that carries the stored pair unchanged
+(renaming the rule, `is_active: false`) passes. A request that turns `automatic_applications` off passes and fixes
+the rule in place; one that changes either field and still ends automatic with a gift modifier (say from
+`gratis_stepped` to `gratis_by_sku_in_cart`, flag left on) is refused.
+
+An automatic gift rule takes no part in the priority arbitration of automatic rules, as it is left out of the
+automatic rules the cart applies. Before, a stored one with the lowest priority and not combinable won the
+arbitration (a gift rule matches every product of the channel) and kept every other rule out: automatic rules
+vanished and typed codes came back `blocked_by_exclusive_rule`. A coded gift rule arbitrates as any coded rule.
 
 A gift rule without a code is not refused: the CMS creates the rule first and adds its codes after, and deleting
 the last code stays allowed, so a code can be replaced. The rule says so instead: `not_offerable_reason` in the rule
 list and the rule detail of the admin API (read-only) is `gift_without_code` for a gift rule without a code,
-`automatic_gift` for an automatic gift rule stored before the refusal, and `null` otherwise. Adding a code clears it.
+`automatic_gift` for an automatic gift rule stored before the refusal, and `null` when the rule's setup does not rule
+it out (expired or used-up codes and an inactive rule are not covered). Adding a code clears `gift_without_code`.
 
 List the active gift rules stored that way (read-only); the CMS shows the same rows through django-munin:
 
