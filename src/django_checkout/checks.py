@@ -152,8 +152,9 @@ def _gift_warning(channel: str, rules: list[str]) -> CheckWarning:
     return CheckWarning(
         "Active gift rules that are never offered to shoppers",
         hint=(
-            f"{'; '.join(rules)}. A gift rule is offered only through its codes and never applies automatically. "
-            "Switch automatic_applications off and add a code, or deactivate the rule."
+            f"{'; '.join(rules)}. A gift rule is offered only through its codes and never applies automatically. An "
+            "automatic one may have kept other discounts out of carts until now: it took part in priority "
+            "arbitration. Switch automatic_applications off and add a code, or deactivate the rule."
         ),
         id=UNOFFERABLE_GIFT_RULES,
         obj=_Subject(scope=channel, state="unconfigured", severity="medium", fix_url=GIFT_RULES_FIX_URL),

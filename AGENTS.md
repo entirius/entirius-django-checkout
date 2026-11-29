@@ -182,8 +182,9 @@ toggles and defaults: `docs/configuration.md`.
 - A gift rule (`gratis_stepped`, `gratis_by_sku_in_cart`) is offered only through its codes and never automatically
   (`services/gift_rules.py`): every write path (v2 admin service, Django admin rule form, `import-discount-rules`)
   calls `refuse_automatic_gift`; a new one must too. A gift rule without a code is allowed (codes come after the rule)
-  and reported: `not_offerable_reason` in the admin API, check `django_checkout.W004`. The cart logic is not the place
-  to fix either.
+  and reported: `not_offerable_reason` in the admin API, check `django_checkout.W004`. The cart never offers an
+  automatic gift rule and leaves it out of priority arbitration (`domain/validators/discounts.py`, `automatic_arbiters`),
+  so a stored one blocks no other rule; coded gift rules arbitrate as any coded rule.
 - Order e-mails have exactly four hooks: `Order.create` (skipped for a part of a split purchase),
   `split_orders_by_attribute` (once, after every part exists) and the `confirmed` / `canceled` transitions in
   `Order.save`. Each only registers an after-commit callback (`services/order_mail.py`) that reloads the order and
