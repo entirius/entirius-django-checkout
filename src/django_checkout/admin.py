@@ -63,6 +63,7 @@ from django_checkout.services.code_clashes import (
     refuse_clash,
     refuse_scope_change,
 )
+from django_checkout.services.gift_rules import AutomaticGiftRule, refuse_automatic_gift
 from django_checkout.signals import order_additional_info
 from django_checkout.utils.api_keys import access_installed, mask_key
 from django_checkout.worker.export_discount_rules import export_discount_rules_to_csv
@@ -1007,8 +1008,23 @@ class CreatedAtDateRangeFilter(SimpleListFilter):
         return queryset
 
 
+class DiscountRuleCodeAdminForm(forms.ModelForm):
+    """A gift rule never applies automatically (``gift_rules``); a stored one keeps edits that leave both fields."""
+
+    def clean(self):
+        cleaned_data = super().clean()
+        if self.instance.pk and not {"modifier", "automatic_applications"} & set(self.changed_data):
+            return cleaned_data
+        try:
+            refuse_automatic_gift(cleaned_data.get("modifier"), cleaned_data.get("automatic_applications"))
+        except AutomaticGiftRule as exc:
+            self.add_error(exc.field, exc.client_message)
+        return cleaned_data
+
+
 @admin.register(DiscountRuleCode)
 class DiscountRuleCodeAdmin(admin.ModelAdmin):
+    form = DiscountRuleCodeAdminForm
     list_display = [
         "name",
         "modifier",

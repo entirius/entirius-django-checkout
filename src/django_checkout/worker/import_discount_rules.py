@@ -5,6 +5,7 @@
 import json
 import logging
 
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.utils import IntegrityError
 from django.utils import timezone
@@ -20,15 +21,34 @@ from django_checkout.models import (
 )
 from django_checkout.models.discount_rule_code import ModifiersForDiscountRule
 from django_checkout.services.code_clashes import DiscountCodeClash, Scope, refuse_clash, refuse_scope_change
+from django_checkout.services.gift_rules import GIFT_MODIFIERS, AutomaticGiftRule, refuse_automatic_gift
 from django_checkout.utils.importer import better_read_from_csv
 
 logger = logging.getLogger(__name__)
+
+
+def _refuse_automatic_gift_row(row) -> None:
+    """Only a gift row is read here: any other row is parsed where it is saved, as before."""
+    if row["modifier"] not in GIFT_MODIFIERS:
+        return
+    automatic = DiscountRuleCode._meta.get_field("automatic_applications").to_python(row["automatic_applications"])
+    refuse_automatic_gift(row["modifier"], automatic)
 
 
 def creating_in_db_for_each_line(data):
     error_rows = 0
     for row in data:
         try:
+            try:
+                _refuse_automatic_gift_row(row)
+            except AutomaticGiftRule as exc:
+                error_rows += 1
+                logger.warning("Skipped discount rule row %s: %s", row["name"], exc.client_message)
+                continue
+            except ValidationError:
+                error_rows += 1
+                logger.warning("Skipped discount rule row %s: automatic_applications is not a boolean", row["name"])
+                continue
             extra_value = row["extra_value"]
             channels = Channel.objects.filter(idx__in=row["channels"].split(","))
             if row["modifier"] not in [
