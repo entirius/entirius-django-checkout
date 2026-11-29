@@ -12,14 +12,16 @@ after the rule; ``not_offerable_reason`` names that state, the admin API returns
 ``django_checkout.W004`` check lists the active rules stored that way.
 """
 
+from typing import get_args
+
 from django.db.models import Count, Q, QuerySet
 
 from django_checkout.models import DiscountRuleCode, ModifiersForDiscountRule
+from django_checkout.schemas.responses.discount import NotOfferableReason
 from django_checkout.services.exceptions import ClientError
 
 GIFT_MODIFIERS = frozenset({ModifiersForDiscountRule.GRATIS_STEPPED, ModifiersForDiscountRule.GRATIS_BY_SKU_IN_CART})
-AUTOMATIC_GIFT = "automatic_gift"
-GIFT_WITHOUT_CODE = "gift_without_code"
+AUTOMATIC_GIFT, GIFT_WITHOUT_CODE = get_args(NotOfferableReason)  # the response schema declares the values
 _REFUSAL = (
     "A gift rule ({modifier}) is offered to shoppers only through its codes and never applies automatically; "
     "set automatic_applications to false and give the rule a code."
@@ -40,7 +42,7 @@ def refuse_automatic_gift(modifier: str, automatic: bool, *, field: str = "autom
         raise AutomaticGiftRule(field, modifier)
 
 
-def not_offerable_reason(rule: DiscountRuleCode, code_count: int) -> str | None:
+def not_offerable_reason(rule: DiscountRuleCode, code_count: int) -> NotOfferableReason | None:
     """Why the cart never offers this rule: ``automatic_gift``, ``gift_without_code``, or None."""
     if rule.modifier not in GIFT_MODIFIERS:
         return None

@@ -232,8 +232,9 @@ def update_rule(channel: Channel, rule_id: int, data: DiscountRuleUpdateInput) -
     _validate_enums(modifier=data.modifier, target=data.target)
     rule = _get_rule(channel, rule_id)
     before = Scope.of(rule)
+    stored_pair = (rule.modifier, rule.automatic_applications)
     _apply_scalars(rule, data, _RULE_SCALARS, partial=True)
-    _refuse_automatic_gift_update(rule, data)
+    _refuse_automatic_gift_update(rule, stored_pair)
     rule.save()
     provided = data.model_fields_set
     if "channels" in provided:
@@ -248,11 +249,14 @@ def update_rule(channel: Channel, rule_id: int, data: DiscountRuleUpdateInput) -
     return _get_rule(channel, rule.pk)
 
 
-def _refuse_automatic_gift_update(rule: DiscountRuleCode, data: DiscountRuleUpdateInput) -> None:
-    """Only an update that sets the modifier or the automatic flag is checked: a stored rule keeps its other edits."""
-    if not {"modifier", "automatic_applications"} & data.model_fields_set:
+def _refuse_automatic_gift_update(rule: DiscountRuleCode, stored_pair: tuple[str, bool]) -> None:
+    """Refused only when (modifier, automatic_applications) changes into an automatic gift rule.
+
+    The CMS sends the whole rule on every save: a stored automatic gift rule sent back unchanged keeps its other edits.
+    """
+    if (rule.modifier, rule.automatic_applications) == stored_pair:
         return
-    field = "automatic_applications" if data.automatic_applications else "modifier"
+    field = "automatic_applications" if rule.automatic_applications and not stored_pair[1] else "modifier"
     refuse_automatic_gift(rule.modifier, rule.automatic_applications, field=field)
 
 

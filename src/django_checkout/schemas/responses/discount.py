@@ -11,8 +11,11 @@ OpenAPI). The service layer builds matching dicts; monetary values are decimal s
 from __future__ import annotations
 
 from datetime import date, datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field
+
+NotOfferableReason = Literal["automatic_gift", "gift_without_code"]
 
 
 class DiscountCodeResponse(BaseModel):
@@ -76,10 +79,11 @@ class DiscountRuleListItemResponse(BaseModel):
     free_order: bool = Field(description="Makes the order free", examples=[False])
     channels: list[str] = Field(default_factory=list, description="Channel idx list", examples=[["b2c-pl"]])
     code_count: int = Field(description="Number of codes under the rule", examples=[3])
-    not_offerable_reason: str | None = Field(
+    not_offerable_reason: NotOfferableReason | None = Field(
         None,
         description=(
-            "Why checkout never offers this rule to a shopper, null when nothing stops it (read-only). "
+            "Why checkout never offers this rule to a shopper because of how it is set up (read-only); null when the "
+            "rule's setup does not rule it out (expired or used-up codes and an inactive rule are not covered). "
             "`gift_without_code`: a gift rule (gratis_stepped, gratis_by_sku_in_cart) is offered only through its "
             "codes and has none; `automatic_gift`: a gift rule with automatic_applications, stored before the admin "
             "refused that."
@@ -120,10 +124,11 @@ class DiscountRuleDetailResponse(BaseModel):
         description="Number of codes under the rule (fetch them via the paginated codes sub-resource)",
         examples=[1342],
     )
-    not_offerable_reason: str | None = Field(
+    not_offerable_reason: NotOfferableReason | None = Field(
         None,
         description=(
-            "Why checkout never offers this rule to a shopper, null when nothing stops it (read-only). "
+            "Why checkout never offers this rule to a shopper because of how it is set up (read-only); null when the "
+            "rule's setup does not rule it out (expired or used-up codes and an inactive rule are not covered). "
             "`gift_without_code`: a gift rule (gratis_stepped, gratis_by_sku_in_cart) is offered only through its "
             "codes and has none; `automatic_gift`: a gift rule with automatic_applications, stored before the admin "
             "refused that."

@@ -169,6 +169,58 @@ def test_switching_automatic_off_fixes_a_stored_automatic_gift_rule(channel, adm
     assert response.data["not_offerable_reason"] is None
 
 
+def _cms_body(channel, rule, **changes) -> dict:
+    """The whole rule, as the admin CMS sends it on every save (``PromoEdit.vue`` ``buildPayload``)."""
+    return {
+        "name": rule.name,
+        "modifier": rule.modifier,
+        "target": "all",
+        "min_order_amount": "0.00",
+        "free_shipping": False,
+        "free_order": False,
+        "is_omnibus": False,
+        "is_active": rule.is_active,
+        "show_when_invalid": True,
+        "combine_with_other_rules": False,
+        "automatic_applications": rule.automatic_applications,
+        "priority": 0,
+        "currencies": [],
+        "free_shipping_methods": [],
+        "channels": [channel.idx],
+        "extra_value": rule.extra_value,
+        **changes,
+    }
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("change", [{"name": "Renamed"}, {"is_active": False}], ids=["rename", "switch-off"])
+def test_the_cms_saves_a_stored_automatic_gift_rule_sent_back_unchanged(channel, admin_user, change):
+    """The stored pair (modifier, automatic_applications) comes back as it is: only the other edit is made."""
+    rule = _rule(channel, automatic=True, codes=["GIFT"])
+
+    response = _patch(channel, admin_user, rule, **_cms_body(channel, rule, **change))
+
+    assert response.status_code == 200, response.data
+    assert response.data["not_offerable_reason"] == "automatic_gift"
+    rule.refresh_from_db()
+    assert (rule.name, rule.is_active) == (change.get("name", "Gift"), change.get("is_active", True))
+
+
+@pytest.mark.django_db
+def test_changing_the_gift_type_of_a_stored_automatic_gift_rule_is_refused(channel, admin_user):
+    rule = _rule(channel, "gratis_stepped", automatic=True, codes=["GIFT"])
+    body = _cms_body(channel, rule, modifier="gratis_by_sku_in_cart", extra_value=GIFTS["gratis_by_sku_in_cart"])
+
+    _refused_on(_patch(channel, admin_user, rule, **body), "modifier")
+    rule.refresh_from_db()
+    assert rule.modifier == "gratis_stepped"
+
+    fixed = _patch(channel, admin_user, rule, **{**body, "automatic_applications": False})
+    assert fixed.status_code == 200, fixed.data
+    assert fixed.data["modifier"] == "gratis_by_sku_in_cart"
+    assert fixed.data["not_offerable_reason"] is None
+
+
 # --- accepted as before ---
 
 
@@ -323,6 +375,58 @@ def test_the_import_skips_an_automatic_gift_rule_row(channel):
 
     assert (errors, total) == (1, 1)
     assert not DiscountRuleCode.objects.exists()
+
+
+def _gift_csv_row(channel, automatic, name="Imported gift") -> dict:
+    """A row as ``better_read_from_csv`` hands it over: strings, an empty cell is None."""
+    return {
+        "name": name,
+        "free_shipping": "False",
+        "min_order_amount": "0",
+        "free_order": "False",
+        "is_omnibus": "False",
+        "target": "all",
+        "modifier": "gratis_stepped",
+        "priority": "1",
+        "combine_with_other_rules": "False",
+        "automatic_applications": automatic,
+        "created_at": "2026-01-01T00:00:00Z",
+        "extra_value": "{'100': 1}",
+        "channels": channel.idx,
+        "free_shipping_methods": None,
+    }
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("automatic", ["true", None], ids=["lowercase-true", "empty-cell"])
+def test_the_import_counts_a_gift_row_whose_flag_is_no_boolean(channel, automatic):
+    errors, total = creating_in_db_for_each_line([_gift_csv_row(channel, automatic)])
+
+    assert (errors, total) == (1, 1)
+    assert not DiscountRuleCode.objects.exists()
+
+
+@pytest.mark.django_db
+def test_the_import_still_updates_an_existing_rule_from_a_row_that_is_no_gift(channel, other_channel):
+    """The flag of a row that matches an existing rule by name is never read: its channels and codes still land."""
+    rule = _rule(channel, "percent_discount", name="Existing")
+    row = _gift_csv_row(other_channel, None, name="Existing") | {
+        "modifier": "percent_discount",
+        "extra_value": "10",
+        "code_1": "NEWCODE",
+        "max_used_1": "1",
+        "max_uses_per_user_1": None,
+        "current_used_1": "0",
+        "active_from_1": None,
+        "active_to_1": None,
+        "max_products_qty_1": None,
+    }
+
+    errors, _ = creating_in_db_for_each_line([row])
+
+    assert errors == 0
+    assert list(rule.channels.values_list("idx", flat=True)) == [other_channel.idx]
+    assert list(rule.codes.values_list("code", flat=True)) == ["NEWCODE"]
 
 
 # --- system check ---

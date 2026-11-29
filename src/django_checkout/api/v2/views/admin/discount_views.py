@@ -240,8 +240,9 @@ class AdminDiscountRuleDetailView(_AdminView):
         summary="Update discount rule",
         description=(
             "Partial update. Only provided fields change. Manage codes via the codes sub-resource. An update that "
-            "sets modifier or automatic_applications into a gift modifier with automatic_applications is refused "
-            "(400 on automatic_applications, or on modifier when only the modifier was sent)."
+            "changes (modifier, automatic_applications) into a gift modifier with automatic_applications is refused "
+            "(400 on automatic_applications when it switches the flag on, else on modifier); the stored pair sent "
+            "back unchanged passes."
         ),
         tags=[_TAG],
         request=DiscountRuleUpdateInput,
