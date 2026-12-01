@@ -12,6 +12,13 @@ from .prices import determine_country_of_pricelist
 logger_process = ProcessLogger("CHECKOUT_CART")
 
 
+def any_custom_product(skus: list[str], channel: "Channel") -> bool:
+    """One query instead of a ProductCustom lookup per item: most carts hold no custom product."""
+    from django_pim.models import ProductCustom
+
+    return ProductCustom.objects.filter(real_product__sku__in=skus, shop__idx=channel.idx).exists()
+
+
 def fetch_custom_details(item, channel: "Channel", language_iso2=None):
     try:
         from django_pim.models import ProductAttribute, ProductCustom
@@ -118,6 +125,8 @@ def fetch_custom_prices(
     try:
         from django_pricemanager.output_custom import get_product_custom_price_for_country_and_currency
     except ImportError:
+        return {}
+    if not any_custom_product([item.sku for item in items], channel):
         return {}
 
     for item in items:

@@ -2,6 +2,7 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+import uuid
 from typing import TYPE_CHECKING, Optional
 
 from django.db import models
@@ -17,6 +18,15 @@ from django_checkout.utils.api.exceptions import (
 
 if TYPE_CHECKING:
     from django_checkout.models.cart import Cart
+
+
+def is_uuid(value) -> bool:
+    """A cart id comes from the path as text: anything that is not a UUID names no cart."""
+    try:
+        uuid.UUID(str(value))
+    except ValueError:
+        return False
+    return True
 
 
 class CartManager(models.Manager):
@@ -43,6 +53,10 @@ class CartManager(models.Manager):
                 cart_id) is the same in both situations.
         """
         customer = request.user.customer if request.user is not None and request.user.is_authenticated else None
+
+        if not is_uuid(cart_id):
+            # "null" or any other non-UUID path segment: no such cart (404), not a failed UUID lookup (500)
+            raise CartIDNotFound
 
         record_only_cart_id = self.filter(cart_id=cart_id, channel=request.channel, cart_status=CartStatus.NEW).first()
 
@@ -76,5 +90,7 @@ class CartManager(models.Manager):
                 return None
 
     def get_quest_record(self, request, cart_id) -> Optional["Cart"]:
+        if not is_uuid(cart_id):
+            return None
         record = self.filter(cart_id=cart_id, channel=request.channel, customer=None).first()
         return record

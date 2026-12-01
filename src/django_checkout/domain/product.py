@@ -95,7 +95,10 @@ def fetch_attributes(ids, lang: str, additional_query: list[Q] = None):
 
 def fetch_products_name(sku_list: list[str], language, channel) -> dict:
     sku_list = [elem for elem in sku_list]
-    query = Product.objects.filter(real_product__sku__in=sku_list, shop__idx=channel.idx).select_related("real_product")
+    # name_lang reads the shop's default language: joined here, not queried per product
+    query = Product.objects.filter(real_product__sku__in=sku_list, shop__idx=channel.idx).select_related(
+        "real_product", "shop__default_language"
+    )
     name_grouped_by_sku = {elem.real_product.sku: elem.name_lang(language) for elem in query}
     return name_grouped_by_sku
 

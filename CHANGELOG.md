@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A cart id that is no UUID (`carts/null/` from a storefront without a cart) answers 404 on every v1 and v2 cart
+  route instead of 500.
+
+### Performance
+
+- Gift discovery, run on every cart write and by `gratis-rules`, skips the gift rules of other channels: each cost a
+  full discount validation per code and was never offered. A gift pool shared by several rules is priced once per
+  discovery. Measured on zeno (v1 PATCH, 1 item): 10 gift rules of another channel 201 → 91 ms; 72 gift rules,
+  6 of them the cart's, 988 → 206 ms.
+- A cart response parses `cart_body` once instead of about fifteen times; `shipping-methods` resolves the available
+  options once; `Cart.save()` re-reads only the status; item validation names products without three queries each
+  and looks custom products up with one query when the cart holds none. v1 `GET carts/{id}/` 25 → 10 ms,
+  `shipping-methods` 51 → 13 ms, PATCH of a 5-item cart 143 → 116 ms (100 → 82 queries).
+- Discount validation reads the customer modes of action of every rule in one query (two per rule before, up to four
+  per mode) and prefetches codes only for the automatic rules; a rule's product filter reads its groups of modes of
+  action with two queries each instead of an `exists()` per group and per filter. The same rules and products come
+  out (checked against the previous functions). PATCH of a 1-item cart 70 → 49 queries; with 72 gift rules
+  206 → 178 ms (210 → 104 queries).
+
 ## 10.2.0 — 2026-11-29
 
 ### Added

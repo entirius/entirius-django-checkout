@@ -5,7 +5,7 @@
 from dataclasses import asdict
 from decimal import ROUND_HALF_UP, Decimal
 
-from django.db.models import ExpressionWrapper, F, IntegerField, Q, Value
+from django.db.models import Exists, ExpressionWrapper, F, IntegerField, OuterRef, Q, Value
 from django_pim.models import ConfigurableLink, Product
 
 from django_checkout.domain.dto.cart import CartData
@@ -131,6 +131,22 @@ def apply_discount_rule(
     return cart_data
 
 
+def _with_filter_dimensions(mode_of_actions):
+    """Marks which product filters each mode of action sets: one query instead of an exists() per filter."""
+    model = mode_of_actions.model
+
+    def sets(lookup):
+        return Exists(model.objects.filter(pk=OuterRef("pk"), **{f"{lookup}__isnull": False}))
+
+    return mode_of_actions.annotate(
+        sets_products=sets("products__real_product__sku"),
+        sets_categories=sets("categories__idx"),
+        sets_attributes=sets("attributes__pk"),
+        sets_features_greater=sets("features_qty_greater_than_attr_value__idx"),
+        sets_features_multiple=sets("features_qty_is_multiple_of_attr_value__idx"),
+    )
+
+
 def filter_by_inclusion_and_exclusion(
     discount_rule,
     cart_data: CartData | DiscountItems,
@@ -155,16 +171,23 @@ def filter_by_inclusion_and_exclusion(
         TargetForDiscountRule.FIRST_ORDER_LOGGED,
         TargetForDiscountRule.FIRST_ORDER_ALL,
     ]
+    filter_relation = getattr(discount_rule, filter_relation_name)
+    # which (type, take_common_part) groups the rule has: one query instead of one per group
+    kinds = set(filter_relation.values_list("is_inclusion_or_exclusion", "take_common_part"))
     for mode_of_action_type in [DiscountModeOfActionType.INCLUSION, DiscountModeOfActionType.EXCLUSION]:
         for take_common_part in [True, False]:
             main_query_filter_list = []
-            filter_relation = getattr(discount_rule, filter_relation_name)
             mode_of_actions = filter_relation.filter(
                 is_inclusion_or_exclusion=mode_of_action_type, take_common_part=take_common_part
             )
-            if not mode_of_actions.exists():
+            if (mode_of_action_type.value, take_common_part) not in kinds:
                 mode_of_action_is_none.append(True)
                 continue
+            mode_of_action_rows = list(_with_filter_dimensions(mode_of_actions))
+
+            def sets(dimension, rows=mode_of_action_rows):
+                return any(getattr(row, dimension) for row in rows)
+
             product_skus = mode_of_actions.exclude(products__real_product__sku=None).values_list(
                 "products__real_product__sku", flat=True
             )
@@ -193,7 +216,7 @@ def filter_by_inclusion_and_exclusion(
             ).exclude(features_qty_is_multiple_of_attr_value__idx=None)
 
             # skusy uwzlęgdnione/wykluczone przy rabacie
-            if product_skus.exists() and product_skus:
+            if sets("sets_products"):
                 product_skus_exists = True
 
                 # jeżeli podamy config, wszystkie dzieci również mają być uwzlęgdnione/wykluczone przy rabacie
@@ -214,7 +237,7 @@ def filter_by_inclusion_and_exclusion(
                     )
 
             # kategorie uwzlęgdnione/wykluczone przy rabacie
-            if category_idxs.exists():
+            if sets("sets_categories"):
                 main_query_filter_list.append(
                     Q(categories__idx__in=category_idxs)
                     if mode_of_action_type is DiscountModeOfActionType.INCLUSION
@@ -222,7 +245,7 @@ def filter_by_inclusion_and_exclusion(
                 )
 
             # attrybuty uwzlęgdnione/wykluczone przy rabacie
-            if attribute_pks.exists():
+            if sets("sets_attributes"):
                 main_query_filter_list.append(
                     Q(products_attributes__attribute__pk__in=attribute_pks)
                     if mode_of_action_type is DiscountModeOfActionType.INCLUSION
@@ -230,7 +253,7 @@ def filter_by_inclusion_and_exclusion(
                 )
 
             features_qty_is_multiple_of_attr_value_filter_list = Q()
-            if features_qty_is_multiple_of_attr_value_idxs.exists():
+            if sets("sets_features_multiple"):
                 if is_for_all:
                     for product in cart_data.get_valid_items():
                         products_egible = (
@@ -266,7 +289,7 @@ def filter_by_inclusion_and_exclusion(
 
             # attrybuty uwzlęgdnione/wykluczone przy rabacie
             features_qty_greater_than_attr_value_filter_list = Q()
-            if features_qty_greater_than_attr_value_idxs.exists():
+            if sets("sets_features_greater"):
                 if is_for_all:
                     for product in cart_data.get_valid_items():
                         if mode_of_action_type is DiscountModeOfActionType.INCLUSION:
@@ -303,7 +326,7 @@ def filter_by_inclusion_and_exclusion(
 
             # kod działa/nie-działa dla produktów od/do konkretnej total_price
             mode_of_actions_filter = []
-            for mode_of_action in mode_of_actions:
+            for mode_of_action in mode_of_action_rows:
                 independence_query_filter = []
                 product_price_from = mode_of_action.product_price_from
                 product_price_to = mode_of_action.product_price_to
@@ -374,11 +397,11 @@ def filter_by_inclusion_and_exclusion(
                 cart_qty_to,
                 product_price_to,
                 product_price_from,
-                attribute_pks.exists(),
-                features_qty_is_multiple_of_attr_value_idxs.exists(),
-                features_qty_greater_than_attr_value_idxs.exists(),
-                category_idxs.exists(),
-                product_skus.exists(),
+                sets("sets_attributes"),
+                sets("sets_features_multiple"),
+                sets("sets_features_greater"),
+                sets("sets_categories"),
+                sets("sets_products"),
             ]
             is_all_field_blank = all(element in [None, False] for element in list_fields)
             mode_of_action_is_none.append(is_all_field_blank)
@@ -1201,10 +1224,23 @@ def has_threshold_products_in_cart(discount_rule, cart_data, channel):
     return bool(set(filtered_skus) & set(cart_skus))
 
 
+def _priced_gifts(skus, known: dict, price_missing) -> dict:
+    """Gift prices of ``skus``, each sku priced once per discovery: gift rules often share their gift pool.
+
+    ``known`` maps a priced sku to its price, or to None when it has none; ``price_missing`` prices a list of skus.
+    """
+    missing = [sku for sku in dict.fromkeys(skus) if sku not in known]
+    if missing:
+        priced = price_missing(missing)
+        known.update({sku: priced.get(sku) for sku in missing})
+    return {sku: known[sku] for sku in skus if known[sku] is not None}
+
+
 def get_all_available_gratis_rules(
     full_cart_body, total_price, channel, customer, email, country, currency, validated_discounts=None
 ):
     available_gratis_rules = []
+    gift_prices = {}
     amount_missing_for_nearest_gratis_rule = None
     amount_required_for_nearest_gratis_rule = None
     cart_body = full_cart_body.cart
@@ -1212,6 +1248,9 @@ def get_all_available_gratis_rules(
         DiscountRuleCode.objects.filter(
             modifier__in=[ModifiersForDiscountRule.GRATIS_BY_SKU_IN_CART, ModifiersForDiscountRule.GRATIS_STEPPED],
             is_active=True,
+            # validate_discounts accepts only a rule of the cart's channel: a rule of another channel costs a full
+            # validation per code and is never offered.
+            channels=channel,
         )
         .filter(Q(currencies__isnull=True) | Q(currencies__iso3=currency))
         .prefetch_related("codes", "threshold_filters")
@@ -1286,8 +1325,12 @@ def get_all_available_gratis_rules(
                     if GRATIS_MECHANISM == 2:
                         sku_list_with_price = dict.fromkeys(skus_egible_to_gratis, GRATIS_PRICE)
                     else:
-                        sku_list_with_price = calc_base_unit_price_for_gratis(
-                            skus_egible_to_gratis, channel, customer, country, currency, full_cart_body.addresses
+                        sku_list_with_price = _priced_gifts(
+                            skus_egible_to_gratis,
+                            gift_prices,
+                            lambda skus: calc_base_unit_price_for_gratis(
+                                skus, channel, customer, country, currency, full_cart_body.addresses
+                            ),
                         )
 
                     if sku_list_with_price:
