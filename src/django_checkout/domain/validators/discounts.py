@@ -34,70 +34,86 @@ def get_highest_quantity(cart_data: CartData | DiscountItems):
         return 0
 
 
+def _customer_modes_of_action(discount_rule_query, customer) -> list:
+    """Customer modes of action of every rule in the query, with the customer checks answered in one query.
+
+    Replaces two queries per rule and up to four per mode of action. Rules are read as a subquery, so the
+    caller's query (and its prefetch of every discount code) is not evaluated here.
+    """
+    from django_checkout.models import DiscountCustomerModeOfAction
+
+    modes = DiscountCustomerModeOfAction.objects.filter(rule__in=discount_rule_query.values("pk")).annotate(
+        has_customers=Exists(
+            DiscountCustomerModeOfAction.customers.through.objects.filter(
+                discountcustomermodeofaction_id=OuterRef("pk")
+            )
+        ),
+        has_groups=Exists(
+            DiscountCustomerModeOfAction.groups.through.objects.filter(discountcustomermodeofaction_id=OuterRef("pk"))
+        ),
+    )
+    if customer is not None:
+        group_pk = customer.group.pk if customer.group is not None else None
+        modes = modes.annotate(
+            customer_listed=Exists(
+                DiscountCustomerModeOfAction.customers.through.objects.filter(
+                    discountcustomermodeofaction_id=OuterRef("pk"), customer_id=customer.pk
+                )
+            ),
+            group_listed=Exists(
+                DiscountCustomerModeOfAction.groups.through.objects.filter(
+                    discountcustomermodeofaction_id=OuterRef("pk"), group_id=group_pk
+                )
+            ),
+        )
+    return list(modes.order_by("rule_id", "is_inclusion_or_exclusion", "-id"))
+
+
+def _mode_of_action_filters(mode, customer) -> list:
+    """Filters one customer mode of action puts on its rule; None when the rule needs a customer and has none."""
+    if (mode.has_groups or mode.has_customers) and not customer:
+        return None
+    negate_filter = mode.is_inclusion_or_exclusion == DiscountModeOfActionType.EXCLUSION
+    filters = []
+    # A listed customer (or the customer's group) keeps the rule, anyone else drops it; exclusion turns it around.
+    if mode.has_customers:
+        filters.append(
+            Q(pk=mode.rule_id, _negated=negate_filter)
+            if mode.customer_listed
+            else ~Q(pk=mode.rule_id, _negated=negate_filter)
+        )
+    if mode.has_groups:
+        listed = customer.group is not None and mode.group_listed
+        filters.append(
+            Q(pk=mode.rule_id, _negated=negate_filter) if listed else ~Q(pk=mode.rule_id, _negated=negate_filter)
+        )
+    return filters
+
+
 def customer_modifier_filter(discount_rule_query, customer):
-    main_discount_rule_filters = []
+    """Narrows the rules to those the customer's modes of action allow.
+
+    Modes of action with ``take_common_part`` are joined with AND, the others with OR, per rule; a rule
+    without modes of action is not filtered.
+    """
     discount_rule_query = discount_rule_query.distinct()
-    for discount_rule in discount_rule_query:
-        # należy mode_of_action te o części wspólnej złączyć AND a te bez części wspólnej OR
+    modes_by_rule = {}
+    for mode in _customer_modes_of_action(discount_rule_query, customer):
+        modes_by_rule.setdefault(mode.rule_id, {True: [], False: []})[mode.take_common_part].append(mode)
+
+    main_discount_rule_filters = []
+    for rule_pk, modes in modes_by_rule.items():
         for take_common_part in [True, False]:
             filters_discount_rule = []
-            discount_rule_customer_modes_of_action = discount_rule.discount_customer_mode_of_actions_rule.filter(
-                take_common_part=take_common_part
-            ).order_by("is_inclusion_or_exclusion")
-            # dla każdego mode_of_action o danym take_common_part procesujemy
-            for customer_mode_of_action in discount_rule_customer_modes_of_action:
-                filters_customer_mode_of_action = []
-                moa_group_exists = customer_mode_of_action.groups.exists()
-                moa_customer_exists = customer_mode_of_action.customers.exists()
-
-                # jeżeli są zadeklarowani klienci lub grupy w mode_of_action a w koszyku nie ma customera to wykluczamy discount_rule
-                if (moa_group_exists or moa_customer_exists) and not customer:
-                    filters_discount_rule.append(~Q(pk=discount_rule.pk))
-                    continue
-
-                negate_filter = (
-                    True
-                    if customer_mode_of_action.is_inclusion_or_exclusion == DiscountModeOfActionType.EXCLUSION
-                    else False
-                )
-
-                # Jeżeli w mode_of_action jest zadeklarowany customer to sprawdzamy, czy ten z koszyka jest wśród nich,
-                # jeżeli jest wśród nich to dodajemy do filtra, jeżeli nie to dodajemy negację
-                if moa_customer_exists:
-                    if customer_mode_of_action.customers.filter(pk=customer.pk).exists():
-                        filters_customer_mode_of_action.append(Q(pk=discount_rule.pk, _negated=negate_filter))
-                    else:
-                        filters_customer_mode_of_action.append(~Q(pk=discount_rule.pk, _negated=negate_filter))
-
-                # jeżeli w mode_of_action jest zadeklarowana groupa to sprawdzamy groupa customera z koszyka jest wśród nich
-                # jeżeli jest wśród nich to dodajemy do filtra, jeżeli nie to dodajemy negację
-                if moa_group_exists:
-                    if customer.group is None:
-                        filters_customer_mode_of_action.append(~Q(pk=discount_rule.pk, _negated=negate_filter))
-                    else:
-                        if customer_mode_of_action.groups.filter(pk=customer.group.pk).exists():
-                            filters_customer_mode_of_action.append(Q(pk=discount_rule.pk, _negated=negate_filter))
-                        else:
-                            filters_customer_mode_of_action.append(~Q(pk=discount_rule.pk, _negated=negate_filter))
-
-                (
-                    filters_discount_rule.append(Q(*filters_customer_mode_of_action, _connector=Q.AND))
-                    if filters_customer_mode_of_action
-                    else None
-                )
-
-            if take_common_part:
-                (
-                    (main_discount_rule_filters.append(Q(*filters_discount_rule, _connector=Q.AND)))
-                    if filters_discount_rule
-                    else None
-                )
-            else:
-                (
-                    (main_discount_rule_filters.append(Q(*filters_discount_rule, _connector=Q.OR)))
-                    if filters_discount_rule
-                    else None
-                )
+            for mode in modes[take_common_part]:
+                filters = _mode_of_action_filters(mode, customer)
+                if filters is None:
+                    filters_discount_rule.append(~Q(pk=rule_pk))
+                elif filters:
+                    filters_discount_rule.append(Q(*filters, _connector=Q.AND))
+            if filters_discount_rule:
+                connector = Q.AND if take_common_part else Q.OR
+                main_discount_rule_filters.append(Q(*filters_discount_rule, _connector=connector))
     main_discount_rule_filters = Q(*main_discount_rule_filters, _connector=Q.OR) if main_discount_rule_filters else Q()
     return discount_rule_query.filter(main_discount_rule_filters)
 
@@ -352,8 +368,12 @@ def validate_discounts(
 
     # Query dla reguł automatycznych (NIE filtrowany po kodach użytkownika)
     # Dzięki temu automatyczne reguły jak Kaskada będą zawsze uwzględniane
-    query_automatic = base_query.filter(automatic_applications=True).exclude(
-        modifier__in=[ModifiersForDiscountRule.GRATIS_BY_SKU_IN_CART, ModifiersForDiscountRule.GRATIS_STEPPED]
+    # Codes are read only for the automatic rules (the first one names the discount): prefetching them on
+    # base_query loaded every code of every rule (tens of thousands of rows) on each validation.
+    query_automatic = (
+        base_query.filter(automatic_applications=True)
+        .exclude(modifier__in=[ModifiersForDiscountRule.GRATIS_BY_SKU_IN_CART, ModifiersForDiscountRule.GRATIS_STEPPED])
+        .prefetch_related("codes")
     )
     # A gift rule is offered only through its codes: an automatic one never applies, so it does not arbitrate
     # either (it matches every product of the channel and would keep the other rules out).

@@ -29,6 +29,7 @@ from django_checkout.domain.dto.payment import PaymentData
 from django_checkout.domain.dto.shipping import ShippingData
 from django_checkout.enums import CartStatus
 from django_checkout.models import Cart, Channel
+from django_checkout.models.managers.cart_manager import is_uuid
 
 logger = logging.getLogger("checkout.cart_service")
 
@@ -116,6 +117,8 @@ def _owned_carts(channel: Channel, cart_id: str, customer) -> QuerySet[Cart]:
 
     A customer reaches their own carts and guest carts; a caller without a customer only guest carts.
     """
+    if not is_uuid(cart_id):
+        return Cart.objects.none()  # "null" or any other non-UUID id: Cart.DoesNotExist (404), not a 500
     carts = Cart.objects.filter(cart_id=cart_id, channel=channel)
     if customer is None:
         return carts.filter(customer__isnull=True)

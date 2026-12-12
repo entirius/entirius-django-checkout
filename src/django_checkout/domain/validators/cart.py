@@ -19,7 +19,7 @@ from django_checkout.domain.cart_limiters import (
     check_items_weight,
     get_product_available,
 )
-from django_checkout.domain.custom import fetch_custom_details, fetch_custom_prices
+from django_checkout.domain.custom import any_custom_product, fetch_custom_details, fetch_custom_prices
 from django_checkout.domain.dto.cart import CartData, CheckoutData
 from django_checkout.domain.dto.item import GratisData, ItemData, ValidatedItemData
 from django_checkout.domain.prices import fetch_prices, tune_prices
@@ -131,7 +131,8 @@ def validate_cart_data(
                     invalid_vouchers, voucher_error_msg = response
                     msg_item.extend(voucher_error_msg)
 
-        for item in items:
+        custom_items = items if any_custom_product([item.sku for item in items], channel) else []
+        for item in custom_items:
             custom_details = fetch_custom_details(item, channel, language)
             if custom_details:
                 if item.extra is None:

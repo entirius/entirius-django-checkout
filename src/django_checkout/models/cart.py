@@ -2,6 +2,7 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+import json
 import uuid
 from dataclasses import asdict
 from decimal import Decimal
@@ -49,8 +50,8 @@ class Cart(models.Model):
         # If Order is being created the default argument does the job
         # If Order exists already, check if status changed
         if self.pk is not None:
-            current = Cart.objects.get(pk=self.pk)
-            self.in_status_since = timezone.now() if (current.cart_status != self.cart_status) else self.in_status_since
+            current_status = Cart.objects.values_list("cart_status", flat=True).get(pk=self.pk)
+            self.in_status_since = timezone.now() if (current_status != self.cart_status) else self.in_status_since
 
         super().save(*args, **kwargs)
 
@@ -80,31 +81,45 @@ class Cart(models.Model):
         return CheckoutData.Schema(unknown=EXCLUDE).load(self.cart_body)
 
     @property
+    def _read_data(self) -> CheckoutData:
+        """``as_data`` for this model's own read-only properties, parsed once per state of ``cart_body``.
+
+        A cart response reads the body some fifteen times and every parse costs a schema load. The key is the
+        serialised body, so a body replaced or changed in place is parsed again. Callers outside this model use
+        ``as_data``: they may change the object they get.
+        """
+        key = json.dumps(self.cart_body, sort_keys=True, default=str)
+        if self.__dict__.get("_read_data_key") != key:
+            self.__dict__["_read_data_cache"] = self.as_data
+            self.__dict__["_read_data_key"] = key
+        return self.__dict__["_read_data_cache"]
+
+    @property
     def validation_status(self):
-        return self.as_data.validation_status
+        return self._read_data.validation_status
 
     @property
     def item_data_list(self):
-        sku_qty_list = [SkuQuantityData(sku=item.sku, quantity=item.quantity) for item in self.as_data.cart.items]
+        sku_qty_list = [SkuQuantityData(sku=item.sku, quantity=item.quantity) for item in self._read_data.cart.items]
         return sku_qty_list
 
     @property
     def item_sku_list(self):
-        sku_list = [item.sku for item in self.as_data.cart.items]
+        sku_list = [item.sku for item in self._read_data.cart.items]
         return sku_list
 
     @property
     def total_to_base_on(self):
         match self.channel.discount_apply_type:
             case DiscountApplyType.AFTER:
-                return self.as_data.total
+                return self._read_data.total
             case DiscountApplyType.BEFORE:
-                return self.as_data.total - self.as_data.total_tax
-        return self.as_data.total
+                return self._read_data.total - self._read_data.total_tax
+        return self._read_data.total
 
     @property
     def available_shipping_methods(self):
-        data = self.as_data
+        data = self._read_data
         if data.addresses is not None and data.addresses.shipping_address is not None:
             country_code = (
                 data.addresses.shipping_address.country_code
@@ -132,7 +147,7 @@ class Cart(models.Model):
 
     @property
     def selected_shipping_method(self) -> ShippingOption:
-        data = self.as_data
+        data = self._read_data
         if (
             data.addresses is not None
             and data.shipping_method is not None
@@ -167,7 +182,7 @@ class Cart(models.Model):
         else:
             return (
                 ShippingOption.objects.select_related("method")
-                .filter(currency__iso3=self.as_data.currency_code, method__channel=self.channel)
+                .filter(currency__iso3=self._read_data.currency_code, method__channel=self.channel)
                 .exclude(free_delivery_above_brutto=None)
                 .order_by("free_delivery_above_brutto")
                 .first()
@@ -209,7 +224,7 @@ class Cart(models.Model):
         return self._calculate_amount_missing(shipping_option_pk, shipping_option)
 
     def _calculate_amount_missing(self, shipping_option_pk, shipping_option=None):
-        data = self.as_data
+        data = self._read_data
         if shipping_option is not None or shipping_option_pk is not None:
             amount_required_for_free_shipping = self.amount_required_for_free_shipping_for_so(
                 shipping_option_pk, shipping_option
@@ -243,7 +258,7 @@ class Cart(models.Model):
 
     @property
     def amount_required_for_free_shipping_above_modifier(self):
-        data = self.as_data
+        data = self._read_data
         sm = self.shipping_method_for_free_shipping
         (
             free_delivery_items,
@@ -257,7 +272,7 @@ class Cart(models.Model):
 
     @property
     def amount_missing_for_free_shipping_above_modifier(self):
-        data = self.as_data
+        data = self._read_data
         amount_required_for_free_shipping_above_modifier = self.amount_required_for_free_shipping_above_modifier
         if amount_required_for_free_shipping_above_modifier is None:
             return None
@@ -297,7 +312,7 @@ class Cart(models.Model):
         return self._is_eglible_for_free_shipping(shipping_option_pk, shipping_option)
 
     def _is_eglible_for_free_shipping(self, shipping_option_pk=None, shipping_option=None):
-        data = self.as_data
+        data = self._read_data
         free_shipping_in_discounts = any(
             True for elem in data.cart.discounts if elem.free_shipping and hasattr(data.cart, "discounts")
         )
@@ -325,7 +340,7 @@ class Cart(models.Model):
         return False
 
     def available_payment_methods(self, is_logged, group):
-        data = self.as_data
+        data = self._read_data
         if (
             (data.addresses is not None and data.addresses.billing_address is None)
             or data.addresses is None
@@ -375,11 +390,11 @@ class Cart(models.Model):
         """All payment methods attached to this cart (e.g. voucher + PayU)."""
         from django_checkout.models.payment_method import resolve_payment_methods_from_data
 
-        return resolve_payment_methods_from_data(self.channel, self.as_data.payment_method)
+        return resolve_payment_methods_from_data(self.channel, self._read_data.payment_method)
 
     @property
     def tax_rates(self):
-        data = self.as_data
+        data = self._read_data
         tax_rates = {}
         for item in data.cart.get_valid_items():
             if item.status != ItemStatus.VALID:

@@ -55,7 +55,7 @@ def _build_shipping_methods_response(record, lang_override: str | None = None) -
         )
         .order_by("position")
     )
-    options_by_pk = {so.pk: so for so in record.available_shipping_methods.select_related("method").order_by("pk")}
+    options_by_pk = {so.pk: so for so in available_methods.select_related("method").order_by("pk")}
     amount_missing_above_modifier = record.amount_missing_for_free_shipping_above_modifier
 
     # Determine customs threshold scenario from stored cart data
