@@ -24,7 +24,7 @@ from django_checkout.domain.cart_merge import merge_cart_lines
 from django_checkout.domain.dto.address import Address, AddressData, BillingAddress
 from django_checkout.domain.dto.cart import CartData, CartRequest, CheckoutData
 from django_checkout.domain.dto.discount import DiscountData
-from django_checkout.domain.dto.item import ItemData, SkuQuantityData
+from django_checkout.domain.dto.item import ItemData, picks_per_unit, sub_items_from_picks
 from django_checkout.domain.dto.payment import PaymentData
 from django_checkout.domain.dto.shipping import ShippingData
 from django_checkout.enums import CartStatus
@@ -215,13 +215,8 @@ def _build_items_from_list(raw_items: list | None) -> list:
 
 def _unit_sub_items_from_raw(raw: dict) -> list | None:
     """Stored lines hold sub-item totals for the whole line; the request needs them per bundle unit."""
-    quantity = Decimal(str(raw.get("quantity") or 0))
-    if not quantity:
-        return None
-    return [
-        SkuQuantityData(sku=sub["sku"], quantity=Decimal(str(sub["quantity"])) / quantity)
-        for sub in raw.get("sub_items") or []
-    ] or None
+    totals = {sub["sku"]: Decimal(str(sub["quantity"])) for sub in raw.get("sub_items") or []}
+    return sub_items_from_picks(picks_per_unit(totals, Decimal(str(raw.get("quantity") or 0))))
 
 
 def _load_checkout_data(record: Cart) -> CheckoutData:
@@ -405,6 +400,12 @@ def _rebuild_cart_request(checkout_data: CheckoutData, channel: Channel | None =
 
 def _replacement_cart(checkout_data: CheckoutData, items: list[dict]) -> CartData:
     """The cart of an items write: the new lines, the stored discount codes."""
+    # v2 items carry no picks: a bundle the cart already holds keeps its own.
+    stored_picks = {
+        item.sku: item.unit_sub_items()
+        for item in checkout_data.cart.items or []
+        if not getattr(item, "is_gratis", False)
+    }
     cart_data = CartData.factory()
     for item_dict in items:
         cart_data.items.append(
@@ -413,7 +414,7 @@ def _replacement_cart(checkout_data: CheckoutData, items: list[dict]) -> CartDat
                 quantity=item_dict["quantity"],
                 offer_price=item_dict.get("offer_price"),
                 extra=item_dict.get("extra"),
-                sub_items=None,
+                sub_items=sub_items_from_picks(stored_picks.get(item_dict["sku"], {})),
                 voucher_gift=item_dict.get("voucher_gift"),
             )
         )

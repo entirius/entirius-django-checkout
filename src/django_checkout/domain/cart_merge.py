@@ -6,7 +6,7 @@ from collections.abc import Iterable
 
 from django_utils.api.exceptions import APIException
 
-from django_checkout.domain.dto.item import ItemData, SkuQuantityData, ValidatedItemData
+from django_checkout.domain.dto.item import ItemData, sub_items_from_picks
 from django_checkout.domain.quantities import _fetch_bundle_limits
 
 
@@ -35,7 +35,7 @@ def merge_cart_lines(customer_items: Iterable, guest_items: Iterable, operation:
 
     lines: dict[tuple, ItemData] = {}
     for item in bought:
-        picks = _unit_picks(item) if item.sku in pick_skus else {}
+        picks = {sku: count for sku, count in item.unit_sub_items().items() if count and item.sku in pick_skus}
         key = (item.sku_identifier, frozenset(picks.items()))
         if key not in lines:
             lines[key] = _request_line(item, picks)
@@ -48,19 +48,13 @@ def merge_cart_lines(customer_items: Iterable, guest_items: Iterable, operation:
     return list(lines.values())
 
 
-def _unit_picks(item: ItemData) -> dict:
-    """Sub-item quantities of one bundle: a validated line stores them for the whole line."""
-    units = item.quantity if isinstance(item, ValidatedItemData) and item.quantity else 1
-    return {sub.sku: sub.quantity / units for sub in item.sub_items or [] if sub.quantity}
-
-
 def _request_line(item: ItemData, picks: dict) -> ItemData:
     return ItemData(
         sku=item.sku,
         quantity=item.quantity,
         offer_price=None,
         extra=item.extra,
-        sub_items=[SkuQuantityData(sku=sku, quantity=quantity) for sku, quantity in picks.items()] or None,
+        sub_items=sub_items_from_picks(picks),
         voucher_gift=item.voucher_gift,
     )
 

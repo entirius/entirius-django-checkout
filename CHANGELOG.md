@@ -7,6 +7,11 @@
 - Merging a guest cart (v1 and v2 `carts/{id}/merge/`) keeps what the shopper picked in a "pick N" bundle. The merge
   dropped `sub_items` of every line, the customer's own included, so the bundle came back with its default contents,
   or out of stock when it has none.
+- A "pick N" bundle line with a quantity of 2 or more survives the next cart write and can be ordered. The stored
+  `sub_items` are totals of the line and were read back as the picks of one bundle, so the line went over its limit,
+  out of stock, and lost its picks. When stock cuts the quantity, the stored `sub_items` follow it.
+- v2 `PATCH carts/{id}/items/` keeps the picks of a bundle the cart already holds. v2 items carry no picks, so the
+  bundle fell back to its default contents.
 - The merge keeps lines of one SKU with different `extra` apart. They became one line with the guest's `extra`.
 
 ### Changed

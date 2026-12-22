@@ -558,7 +558,7 @@ def validate_cart_data(
                     unit_price=round(unit_price, 2),
                     total_price=round(total_price, 2),
                     tax_rate=tax_rate,
-                    sub_items=bundle_items.get(item.sku, None),
+                    sub_items=_line_sub_items(bundle_items.get(item.sku), item.quantity, quantity),
                     total_weight=(
                         unit_weights[item.sku] * item.quantity if unit_weights.get(item.sku) is not None else None
                     ),
@@ -939,6 +939,16 @@ def validate_cart_data(
     merged_cart = merge(left, cart)
     _apply_voucher_total(merged_cart, getattr(cart_record, "pk", None), is_order_creation)
     return merged_cart, msg, cart_weight, validated_addresses
+
+
+def _line_sub_items(sub_items: list | None, requested, stored) -> list | None:
+    """Bundle contents for the quantity the line stores: stock may cut the requested one.
+
+    The picks per unit are read back as totals / quantity, so the two must describe the same number of bundles.
+    """
+    if not sub_items or not stored or stored == requested:
+        return sub_items
+    return [replace(sub, quantity=sub.quantity * stored / requested) for sub in sub_items]
 
 
 def merge(l_cart: "CartData", r_cart: "CartData") -> "CartData":
