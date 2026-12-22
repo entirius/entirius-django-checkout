@@ -1981,6 +1981,15 @@ but its reads and method lists name in the channel default, and its next write s
 placed after it carries a language of the channel. The admin API is unchanged. v1 keeps `?lang=` as it was, any
 language included, and checks only its shape: a value that is not two letters counts as a missing `lang`.
 
+### Merging a guest cart
+
+`POST carts/{id}/merge/` (v1 and v2) sums the quantities of equal lines: same SKU, same `extra`, same bundle picks
+(`sub_items`). Other lines stay apart. Gift lines are not merged, they come back from the customer's codes.
+
+A cart holds one line per bundle SKU. When the merged cart would need two, because the picks or the `extra` differ,
+the merge answers 409 `BUNDLE_LINES_CONFLICT` (`error` in v2, `status` in v1) and both carts stay as they are.
+`override` takes the guest's lines alone, so the customer's bundle is no conflict there.
+
 ### v2 cart warnings (`_errors`)
 
 A cart write (create, PATCH items / addresses / discounts / shipping / payment, merge) answers 200/201 with the full

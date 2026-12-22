@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Merging a guest cart (v1 and v2 `carts/{id}/merge/`) keeps what the shopper picked in a "pick N" bundle. The merge
+  dropped `sub_items` of every line, the customer's own included, so the bundle came back with its default contents,
+  or out of stock when it has none.
+- The merge keeps lines of one SKU with different `extra` apart. They became one line with the guest's `extra`.
+
+### Changed
+
+- A merge that would need two lines of one bundle SKU (different picks or `extra`) answers 409
+  `BUNDLE_LINES_CONFLICT` and leaves both carts as they are: a cart resolves bundle contents per SKU, so one line
+  would get the other's contents. Before, it answered 200 with the contents replaced.
+
 ## 10.2.1 — 2026-12-12
 
 ### Fixed

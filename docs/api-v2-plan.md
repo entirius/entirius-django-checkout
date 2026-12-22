@@ -1053,8 +1053,11 @@ Merges guest cart into authenticated customer's cart. Requires JWT auth.
 }
 ```
 
-- **`add`** — merge items by SKU, sum quantities (guest + customer)
+- **`add`** — sum the quantities of equal lines (SKU, `extra` and bundle picks); other lines stay apart
 - **`override`** — replace customer's items with guest's items
+
+A cart holds one line per bundle SKU. When the merged cart would need two (different picks or `extra`), the merge
+answers 409 `BUNDLE_LINES_CONFLICT` and both carts stay as they are.
 
 Guest cart is deleted after merge. Discounts are recomputed on the merged cart
 (not carried over — `process_cart()` re-validates from scratch).

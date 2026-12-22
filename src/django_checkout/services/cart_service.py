@@ -15,16 +15,16 @@ Each method follows the same pattern:
 
 import logging
 from decimal import Decimal
-from functools import reduce
 
 from django.db.models import Q, QuerySet
 from marshmallow import EXCLUDE
 
 from django_checkout.domain.cart import process_cart
+from django_checkout.domain.cart_merge import merge_cart_lines
 from django_checkout.domain.dto.address import Address, AddressData, BillingAddress
 from django_checkout.domain.dto.cart import CartData, CartRequest, CheckoutData
 from django_checkout.domain.dto.discount import DiscountData
-from django_checkout.domain.dto.item import ItemData
+from django_checkout.domain.dto.item import ItemData, SkuQuantityData
 from django_checkout.domain.dto.payment import PaymentData
 from django_checkout.domain.dto.shipping import ShippingData
 from django_checkout.enums import CartStatus
@@ -206,11 +206,22 @@ def _build_items_from_list(raw_items: list | None) -> list:
                 quantity=Decimal(str(raw.get("quantity", 0))),
                 offer_price=Decimal(str(raw["offer_price"])) if raw.get("offer_price") else None,
                 extra=raw.get("extra"),
-                sub_items=None,
+                sub_items=_unit_sub_items_from_raw(raw),
                 voucher_gift=raw.get("voucher_gift"),
             )
         )
     return items
+
+
+def _unit_sub_items_from_raw(raw: dict) -> list | None:
+    """Stored lines hold sub-item totals for the whole line; the request needs them per bundle unit."""
+    quantity = Decimal(str(raw.get("quantity") or 0))
+    if not quantity:
+        return None
+    return [
+        SkuQuantityData(sku=sub["sku"], quantity=Decimal(str(sub["quantity"])) / quantity)
+        for sub in raw.get("sub_items") or []
+    ] or None
 
 
 def _load_checkout_data(record: Cart) -> CheckoutData:
@@ -546,11 +557,6 @@ def close_cart(channel: Channel, cart_id: str, customer) -> Cart:
     return record
 
 
-def _bought_lines(checkout_data: CheckoutData) -> list:
-    """The cart's lines without its gifts."""
-    return [item for item in (checkout_data.cart.items or []) if not getattr(item, "is_gratis", False)]
-
-
 def merge_carts(
     channel: Channel,
     target_cart_id: str,
@@ -559,7 +565,10 @@ def merge_carts(
     customer=None,
     geo_country: str | None = None,
 ) -> tuple[Cart, list]:
-    """Merge guest cart into customer's cart. Guest cart is deleted after merge."""
+    """Merge guest cart into customer's cart. Guest cart is deleted after merge.
+
+    Raises BundleLinesConflict, with both carts untouched, when they hold one bundle with different picks.
+    """
     customer_record = get_cart(channel, target_cart_id, customer)
     # Only an open guest cart merges: one that became an order is protected by it and must not be deleted.
     guest_record = Cart.objects.filter(
@@ -571,29 +580,10 @@ def merge_carts(
     checkout_data_customer = _load_checkout_data(customer_record)
     checkout_data_guest = _load_checkout_data(guest_record)
 
-    # Guest lines come last, so the guest's payloads win. Gift lines stay out: a gift is not bought,
-    # it comes back from its code when the merged cart is processed.
-    ordered = _bought_lines(checkout_data_guest)
-    if operation != "override":
-        ordered = _bought_lines(checkout_data_customer) + ordered
-
-    unique_skus = reduce(lambda res, item: dict(res, **{item.sku: res.get(item.sku, 0) + item.quantity}), ordered, {})
-
-    # Preserve per-line payloads (extra, voucher_gift) across the merge, else a guest's
-    # gift personalization is lost on login.
-    payloads: dict[str, tuple[dict | None, dict | None]] = {}
-    for item in ordered:
-        prev_extra, prev_gift = payloads.get(item.sku, (None, None))
-        extra = getattr(item, "extra", None)
-        gift = getattr(item, "voucher_gift", None)
-        payloads[item.sku] = (extra if extra is not None else prev_extra, gift if gift is not None else prev_gift)
-
     body = CartRequest.factory()
-    for sku, qty in unique_skus.items():
-        extra, gift = payloads.get(sku, (None, None))
-        body.cart.items.append(
-            ItemData(sku=sku, quantity=qty, offer_price=None, extra=extra, sub_items=None, voucher_gift=gift)
-        )
+    body.cart.items.extend(
+        merge_cart_lines(checkout_data_customer.cart.items or [], checkout_data_guest.cart.items or [], operation)
+    )
 
     processed_data, messages = process_cart(
         channel, body, checkout_data_customer, customer=customer, geo_country=geo_country
