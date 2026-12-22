@@ -60,9 +60,7 @@ def check_which_bundle_is_not_saleable(
             items_dict[key] = value
 
     frontend_selections = {
-        item.sku: {sub.sku: sub.quantity for sub in item.sub_items}
-        for item in items_data
-        if isinstance(item, ItemData) and item.sub_items
+        item.sku: item.unit_sub_items() for item in items_data if isinstance(item, ItemData) and item.sub_items
     }
 
     supplier_customers = customer.customer_suppliers.filter(supplier__channel=channel).first() if customer else None

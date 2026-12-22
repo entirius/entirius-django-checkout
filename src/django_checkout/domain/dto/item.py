@@ -23,6 +23,17 @@ class SkuQuantityData:
     option_title: str | None = None
 
 
+def picks_per_unit(totals: dict[str, Decimal], line_quantity: Decimal | None) -> dict[str, Decimal]:
+    """Bundle picks of one unit, from the totals a stored line holds."""
+    if not line_quantity:
+        return totals
+    return {sku: total / Decimal(line_quantity) for sku, total in totals.items()}
+
+
+def sub_items_from_picks(picks: dict[str, Decimal]) -> list[SkuQuantityData] | None:
+    return [SkuQuantityData(sku=sku, quantity=quantity) for sku, quantity in picks.items()] or None
+
+
 @add_schema
 @dataclass
 class ItemData:
@@ -40,6 +51,10 @@ class ItemData:
 
     def dict_factory(self):
         return {self.sku: self.quantity}
+
+    def unit_sub_items(self) -> dict[str, Decimal]:
+        """Sub-item quantities for one unit of this line (a client request carries them per unit)."""
+        return {sub.sku: Decimal(sub.quantity) for sub in self.sub_items or []}
 
     @property
     def sku_identifier(self):
@@ -100,6 +115,10 @@ class ValidatedItemData(ItemData):
     total_price_netto: Decimal | None = None
     is_gratis: bool = False
     discount_amount_netto: Decimal | None = None
+
+    def unit_sub_items(self) -> dict[str, Decimal]:
+        """A validated line stores sub-item totals for the whole line; divide back to one unit."""
+        return picks_per_unit(super().unit_sub_items(), self.quantity)
 
     @staticmethod
     def invalid_factory(sku, status, is_gratis, quantity, name="", voucher_gift=None):

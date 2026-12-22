@@ -9,7 +9,7 @@ from typing import ClassVar, Literal
 
 import marshmallow.fields
 import marshmallow.validate
-from marshmallow import Schema, ValidationError, pre_load, validates_schema
+from marshmallow import Schema, ValidationError, post_load, pre_load, validates_schema
 from marshmallow_dataclass import add_schema, dataclass
 
 from django_checkout import settings as checkout_settings
@@ -137,6 +137,15 @@ class CartRequest:
         limit = checkout_settings.MAX_DISCOUNT_CODES_PER_REQUEST
         if len(discount_codes(data.get("cart"))) > limit:
             raise ValidationError(f"At most {limit} discount codes per request.", field_name="cart")
+
+    @post_load
+    def _picks_as_line_totals(self, data, **kwargs):
+        """A request carries bundle picks per unit; a line sent back in its stored shape is read as totals."""
+        for item in (data["cart"].items if data.get("cart") else None) or []:
+            if isinstance(item, ValidatedItemData) and item.quantity:
+                for sub in item.sub_items or []:
+                    sub.quantity *= item.quantity
+        return data
 
     @property
     def primary_payment_method(self):

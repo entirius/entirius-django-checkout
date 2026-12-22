@@ -125,9 +125,7 @@ def resolve_bundle_prices(
             # Legacy bundle — keep its own pricelist row, do not aggregate.
             continue
 
-        frontend_selection = (
-            {sub.sku: sub.quantity for sub in item.sub_items} if getattr(item, "sub_items", None) else None
-        )
+        frontend_selection = item.unit_sub_items() or None
         active = get_active_subproducts(subproducts_data, bundle_limit, frontend_selection)
         if not active:
             continue

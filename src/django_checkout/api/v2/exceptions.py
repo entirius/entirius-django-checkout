@@ -59,6 +59,14 @@ class CartNotReadyConflict(APIException):
     default_code = "cart_not_ready"
 
 
+class CartMergeConflict(APIException):
+    """409: the customer's and the guest's cart hold one bundle with different contents; nothing is merged."""
+
+    status_code = 409
+    default_detail = "The carts hold the same bundle with different contents or options."
+    default_code = "BUNDLE_LINES_CONFLICT"
+
+
 def _sanitize_pydantic_message(msg: str) -> str:
     """Strip internal type hints from Pydantic error messages to prevent schema leakage."""
     if "type=" in msg and "input_value=" in msg:

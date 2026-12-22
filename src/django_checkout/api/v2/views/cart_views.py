@@ -11,7 +11,7 @@ Every write operation returns full cart state (Decision #9).
 import logging
 
 from django.core.exceptions import ImproperlyConfigured
-from drf_spectacular.utils import OpenApiExample, OpenApiParameter, extend_schema
+from drf_spectacular.utils import OpenApiExample, OpenApiParameter, OpenApiResponse, extend_schema
 from pydantic import ValidationError as PydanticValidationError
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
@@ -20,7 +20,7 @@ from rest_framework.throttling import SimpleRateThrottle
 from rest_framework.views import APIView
 from rest_framework_simplejwt.authentication import JWTAuthentication
 
-from django_checkout.api.v2.exceptions import pydantic_error_response
+from django_checkout.api.v2.exceptions import CartMergeConflict, pydantic_error_response
 from django_checkout.api.v2.mixins import CheckoutChannelMixin
 from django_checkout.api.v2.openapi import CART_LANGUAGE_PARAM, CART_PARAM, CHANNEL_PARAM
 from django_checkout.api.v2.permissions import GUEST_PERMISSIONS, ChannelAPIKeyPermission
@@ -29,6 +29,7 @@ from django_checkout.api.v2.throttling import (
     CartDiscountThrottle,
     CartPaymentAddressThrottle,
 )
+from django_checkout.domain.cart_merge import BundleLinesConflict
 from django_checkout.models import Cart
 from django_checkout.schemas.requests.cart import (
     AddressesPatchRequest,
@@ -405,7 +406,13 @@ class CartMergeView(CheckoutChannelMixin, APIView):
         description="Merge a guest cart into authenticated customer's cart. Guest cart is deleted.",
         tags=["Checkout Cart"],
         request=CartMergeRequest,
-        responses={200: CartV2Response},
+        responses={
+            200: CartV2Response,
+            409: OpenApiResponse(
+                description="`BUNDLE_LINES_CONFLICT`: both carts hold the same bundle with different contents or "
+                "options. Nothing is merged and both carts stay as they are."
+            ),
+        },
     )
     def post(self, request, cart_id, **kwargs):
         try:
@@ -428,6 +435,8 @@ class CartMergeView(CheckoutChannelMixin, APIView):
             )
         except Cart.DoesNotExist:
             return Response(status=status.HTTP_404_NOT_FOUND)
+        except BundleLinesConflict as exc:
+            raise CartMergeConflict(f"{exc.message} SKU: {', '.join(exc.data['skus'])}.") from exc
         return Response(build_v2_cart_response(record, messages))
 
 
