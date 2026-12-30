@@ -14,6 +14,9 @@ services that install django-checkout-voucher), `CUSTOMS_THRESHOLD_ENABLED` (Fal
 `USE_CACHED_VIEWS` (False), `ADD_MAX_AVAILABLE_QUANTITY` (True), `GRATIS_MECHANISM` (1),
 `AUTOPAY_HASH_KEY` (None; `{channel_idx: hash key}`, an Autopay ITN of a channel without a non-empty key is refused), `GLOBAL_STOCK_RESERVATION_CHANNELS` ([]; a single-element list raises).
 
+`CHECKOUT_PUBLIC_V2_ENABLED` (True): `False` makes every public `checkout/v2/` route answer 404, for a deployment whose
+storefront uses v1 only. `checkout/v2/admin/` and v1 stay. Read when the URLs load, so a change needs a restart.
+
 Guessable codes are rate limited per client (the address rules of `utils/api/throttling.py`), counted only on
 requests that carry a code, in a fixed window. A discount code counts only when the cart does not hold it from its
 last processing (`cart_service.new_discount_codes`; exact match, as the validator matches codes): the codes a

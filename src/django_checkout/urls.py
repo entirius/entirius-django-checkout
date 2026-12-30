@@ -2,7 +2,8 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-from django.urls import include, path
+from django.http import Http404
+from django.urls import include, path, re_path
 
 from django_checkout import settings
 from django_checkout.views import admin
@@ -45,12 +46,29 @@ api_paths = [
 
 admin_paths = [path("customer/delete", admin.admin_customer_delete, name="checkout-admin-customer-delete")]
 
+PUBLIC_V2_PREFIX = f"{settings.PUBLIC_BASE_URL}/checkout/v2/"
+
+
+def public_v2_off(request, *args, **kwargs):
+    raise Http404
+
+
+def public_v2_pattern():
+    """The public v2 routes; switched off they all answer 404.
+
+    Leaving them out is not enough: v1 is mounted under ``<str:version>`` and would serve ``checkout/v2/...``.
+    """
+    if settings.CHECKOUT_PUBLIC_V2_ENABLED:
+        return path(f"{PUBLIC_V2_PREFIX}<str:channel_idx>/", include("django_checkout.api.v2.urls"))
+    return re_path(rf"^{PUBLIC_V2_PREFIX}", public_v2_off)
+
+
 urlpatterns = [
     # v2 (admin + public)
     path(
         f"{settings.PUBLIC_BASE_URL}/checkout/v2/admin/<str:channel_idx>/", include("django_checkout.api.v2.admin_urls")
     ),
-    path(f"{settings.PUBLIC_BASE_URL}/checkout/v2/<str:channel_idx>/", include("django_checkout.api.v2.urls")),
+    public_v2_pattern(),
     # v1 (unchanged)
     path(f"{settings.PUBLIC_BASE_URL}/checkout/<str:version>/<str:channel_idx>/", include(api_paths)),
     path(f"{settings.ADMIN_BASE_URL}/checkout/<str:version>/<str:channel_idx>/", include(admin_paths)),
