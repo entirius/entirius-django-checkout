@@ -144,6 +144,9 @@ PAYMENT_REDIRECT_BRIDGE_TTL_MINUTES = int(getattr(settings, "PAYMENT_REDIRECT_BR
 # meaningful host and are controlled by scheme alone).
 PAYMENT_REDIRECT_ALLOWED_HOSTS = getattr(settings, "PAYMENT_REDIRECT_ALLOWED_HOSTS", [])
 
+# False: every public v2 route answers 404 (a storefront on v1 only); checkout/v2/admin/ stays.
+CHECKOUT_PUBLIC_V2_ENABLED = getattr(settings, "CHECKOUT_PUBLIC_V2_ENABLED", True)
+
 # PAY_CODE BRUTE-FORCE LIMIT
 # Voucher codes are bearer instruments and every guess targets a different code, so a
 # per-voucher counter never trips. Rate-limit per IP on requests CARRYING pay_code —
