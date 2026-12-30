@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+
+- `CHECKOUT_PUBLIC_V2_ENABLED` (default `True`): `False` makes every public `checkout/v2/` route answer 404, for a
+  deployment whose storefront uses v1 only. `checkout/v2/admin/` and v1 stay.
+
 ### Fixed
 
 - Merging a guest cart (v1 and v2 `carts/{id}/merge/`) keeps what the shopper picked in a "pick N" bundle. The merge
