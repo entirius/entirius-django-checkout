@@ -162,6 +162,24 @@ DISCOUNT_CODE_RATE_WINDOW_SECONDS = int(getattr(settings, "DISCOUNT_CODE_RATE_WI
 # Most discount codes one request may carry (v1 cart body, v2 PATCH discounts/).
 MAX_DISCOUNT_CODES_PER_REQUEST = int(getattr(settings, "MAX_DISCOUNT_CODES_PER_REQUEST", 10))
 
+
+def _positive_int_setting(name: str, default: int) -> int:
+    """A missing, non-numeric, zero or negative value falls back to the default: 0 would refuse every order."""
+    try:
+        value = int(getattr(settings, name, default))
+    except (TypeError, ValueError):
+        return default
+    return value if value > 0 else default
+
+
+# ORDER CREATION LIMIT
+# POST orders per logged-in customer, v1 and v2 together, from any address and cart. Guests are not counted. The
+# default leaves room for a wholesale account ordering in a batch.
+CHECKOUT_ORDER_CREATE_CUSTOMER_RATE_LIMIT = _positive_int_setting("CHECKOUT_ORDER_CREATE_CUSTOMER_RATE_LIMIT", 20)
+CHECKOUT_ORDER_CREATE_CUSTOMER_RATE_WINDOW_SECONDS = _positive_int_setting(
+    "CHECKOUT_ORDER_CREATE_CUSTOMER_RATE_WINDOW_SECONDS", 60
+)
+
 # ORDER E-MAILS (extra `email`): no beat, every send is triggered by an order transition.
 CHECKOUT_ORDER_CONFIRMATION_EMAIL = getattr(settings, "CHECKOUT_ORDER_CONFIRMATION_EMAIL", True)
 CHECKOUT_ORDER_CANCELED_EMAIL = getattr(settings, "CHECKOUT_ORDER_CANCELED_EMAIL", True)

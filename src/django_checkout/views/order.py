@@ -37,6 +37,7 @@ from django_checkout.services.discount_usage import use_discounts
 from django_checkout.settings import CHECKOUT_USE_ISO_DATETIME_FORMAT
 from django_checkout.utils import redact_payment_secrets
 from django_checkout.utils.api.decorators import channel_view
+from django_checkout.utils.api.throttling import enforce_order_create_limit
 from django_checkout.utils.api.utils import paginate, resolve_language
 from django_checkout.views.cart import prepare_errors_and_messages
 from django_checkout.worker.split_order.split_orders import split_orders_by_attribute
@@ -76,8 +77,9 @@ def order_view(request, *args, **kwargs):
     @require_http_method("POST")
     @parse_body(OrderRequest.Schema)
     def post(request, body: OrderRequest, *args, **kwargs):
-        bev = Checkout_OrderCreationEvent(is_ongoing_event=True)
         customer = request.user.customer if (request.user is not None and request.user.is_customer) else None
+        enforce_order_create_limit(customer)
+        bev = Checkout_OrderCreationEvent(is_ongoing_event=True)
         # Cart object creation
         try:
             cart_id = body.cart_id

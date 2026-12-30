@@ -11,6 +11,7 @@ from django.core.exceptions import ObjectDoesNotExist
 from django.http import FileResponse
 from drf_spectacular.utils import OpenApiExample, OpenApiParameter, OpenApiResponse, extend_schema
 from rest_framework import status
+from rest_framework.exceptions import Throttled
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -26,6 +27,7 @@ from django_checkout.schemas.responses.order import OrderCreateResponse, OrderLi
 from django_checkout.services import order_service
 from django_checkout.services.discount_usage import DiscountCodeRefused
 from django_checkout.utils import redact_payment_secrets
+from django_checkout.utils.api.throttling import TooManyRequests, enforce_order_create_limit
 
 logger = logging.getLogger("checkout.v2.orders")
 
@@ -52,6 +54,7 @@ class OrderCreateView(CheckoutChannelMixin, APIView):
                     "(`DISCOUNT_USAGE_LIMIT_REACHED`, `DISCOUNT_PER_USER_LIMIT_REACHED`, `DISCOUNT_EXPIRED`, ...)."
                 )
             ),
+            429: OpenApiResponse(description="Too many order attempts of this customer (v1 and v2 together)."),
         },
     )
     def post(self, request, **kwargs):
@@ -60,6 +63,11 @@ class OrderCreateView(CheckoutChannelMixin, APIView):
         cart_id = request.data.get("cart_id")
         if not cart_id:
             return Response({"error": "VALIDATION_ERROR", "message": "cart_id is required."}, status=400)
+
+        try:
+            enforce_order_create_limit(customer)
+        except TooManyRequests as exc:
+            raise Throttled(detail=exc.message) from exc
 
         try:
             result = order_service.create_order(

@@ -9,13 +9,22 @@ functions and accept the same voucher ``pay_code``, so throttling only v2 left t
 brute-force vector fully open on the path the storefront actually uses.
 """
 
+import logging
 import uuid
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from django.core.cache import cache
 from django_utils.api.exceptions import APIException
 from rest_framework.settings import api_settings
 from rest_framework.throttling import BaseThrottle
+
+from django_checkout import settings as checkout_settings
+
+if TYPE_CHECKING:
+    from django_accounts.models import Customer
+
+logger = logging.getLogger("checkout.throttling")
 
 CACHE_KEY = "checkout:throttle:{scope}:{ident}"
 
@@ -58,14 +67,34 @@ def enforce_ip_rate_limit(request, *, scope: str, limit: int, window_seconds: in
     ``cache.incr`` does not extend the TTL, so the window is fixed from the first hit
     rather than sliding forward with every request.
     """
-    key = CACHE_KEY.format(scope=scope, ident=throttle_ident(request, cart_id))
+    if _register_hit(scope, throttle_ident(request, cart_id), window_seconds) > limit:
+        raise TooManyRequests(message="Too many attempts. Try again later.")
+
+
+def _register_hit(scope: str, ident: str, window_seconds: int) -> int:
+    """Count one hit and return the hits of the current window."""
+    key = CACHE_KEY.format(scope=scope, ident=ident)
     try:
-        count = cache.incr(key)
+        return cache.incr(key)
     except ValueError:  # first hit in this window — incr needs an existing key
         cache.set(key, 1, window_seconds)
-        count = 1
+        return 1
 
-    if count > limit:
+
+def enforce_order_create_limit(customer: "Customer | None") -> None:
+    """Raise TooManyRequests once a logged-in customer is over the order creation limit; guests are not counted.
+
+    v1 and v2 share the counter, whatever the address or the cart. A cache outage lets the order through.
+    """
+    if customer is None:
+        return
+    window = checkout_settings.CHECKOUT_ORDER_CREATE_CUSTOMER_RATE_WINDOW_SECONDS
+    try:
+        count = _register_hit("order_create_customer", str(customer.pk), window)
+    except Exception:  # the cache backend decides the type
+        logger.exception("Order creation limit skipped: the cache is unavailable")
+        return
+    if count > checkout_settings.CHECKOUT_ORDER_CREATE_CUSTOMER_RATE_LIMIT:
         raise TooManyRequests(message="Too many attempts. Try again later.")
 
 
