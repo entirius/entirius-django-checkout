@@ -21,6 +21,10 @@
 
 ### Changed
 
+- `POST orders/` is limited per logged-in customer: 20 attempts per 60 seconds, v1 and v2 together, from any address
+  and cart; over it 429. `CHECKOUT_ORDER_CREATE_CUSTOMER_RATE_LIMIT` and
+  `CHECKOUT_ORDER_CREATE_CUSTOMER_RATE_WINDOW_SECONDS` change it. Guests are not counted; a cache outage lets the
+  order through.
 - A merge that would need two lines of one bundle SKU (different picks or `extra`) answers 409
   `BUNDLE_LINES_CONFLICT` and leaves both carts as they are: a cart resolves bundle contents per SKU, so one line
   would get the other's contents. Before, it answered 200 with the contents replaced.

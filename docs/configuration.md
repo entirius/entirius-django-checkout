@@ -31,6 +31,11 @@ carts; over either the request gets 429. Voucher pay codes: v1 `PAY_CODE_RATE_LI
 (`30/minute`) and `["checkout_cart_discount_address"]` (`120/minute`). `MAX_DISCOUNT_CODES_PER_REQUEST` (10) caps the
 codes one request carries (v1 and v2 answer their validation error, 400).
 
+Order creation is limited per logged-in customer: `CHECKOUT_ORDER_CREATE_CUSTOMER_RATE_LIMIT` (20) attempts per
+`CHECKOUT_ORDER_CREATE_CUSTOMER_RATE_WINDOW_SECONDS` (60), v1 and v2 `POST orders/` together, from any address and
+cart; over it 429. Guests are not counted, a cache outage lets the order through, and a zero, negative or non-numeric
+value falls back to the default.
+
 Order e-mails (extra `email`, [`docs/api/checkout.md`](api/checkout.md#order-e-mails)): `CHECKOUT_ORDER_CONFIRMATION_EMAIL`
 (True) and `CHECKOUT_ORDER_CANCELED_EMAIL` (True) switch each kind off. No beat schedule: every send is triggered by
 the order's creation or status change and runs in the Celery task `django_checkout.send_order_mail` (default queue
